@@ -105,27 +105,33 @@ None of these are required for Phase 0 — the daemon boots without them.
 
 ---
 
-## What's wired vs. stub (Phase 1a)
+## What's wired vs. stub (Phase 1b)
 
-| Layer                | Status                                                                |
-| -------------------- | --------------------------------------------------------------------- |
-| FastAPI app          | live — `/health`, `/readiness`, `/ws`, OpenAPI                        |
-| WebSocket            | live — welcome + ping/pong + broker fan-out                           |
-| Event bus            | live — async pub/sub with slow-subscriber dropping                    |
-| Structured logging   | live — structlog, dev console + JSON modes                            |
-| Langfuse tracing     | client live — no-op when unconfigured                                 |
-| Settings             | live — `ASTRA_*` env + `.env`                                         |
-| Voice state machine  | live — IDLE → WAKING → LISTENING → TRANSCRIBING → THINKING → SPEAKING |
-| Voice loop scaffold  | live — runs in lifespan, publishes typed events to broker             |
-| Wake word            | `ManualWake` — fires via `POST /voice/wake` (hold-to-talk surface)    |
-| VAD                  | `EnergyVAD` — RMS threshold; Silero arrives in Phase 1b               |
-| STT                  | `ScriptedSTT` — placeholder; faster-whisper arrives in Phase 1b       |
-| Emotion              | `NeutralEmotion` — always neutral; emotion2vec arrives in Phase 1b    |
-| TTS                  | `SilentTTS` — silence-shaped chunks; Sesame/Supertonic in Phase 1b    |
-| Echo agent           | live — proves the pipeline before Phase 2's LangGraph agent           |
-| LangGraph agent      | Phase 2                                                               |
-| Memory               | Phase 3                                                               |
-| MCP tools            | Phase 4+                                                              |
+| Layer                | Status                                                                  |
+| -------------------- | ----------------------------------------------------------------------- |
+| FastAPI app          | live — `/health`, `/readiness`, `/ws`, OpenAPI                          |
+| WebSocket            | live — welcome + ping/pong + broker fan-out                             |
+| Event bus            | live — async pub/sub with slow-subscriber dropping                      |
+| Structured logging   | live — structlog, dev console + JSON modes                              |
+| Langfuse tracing     | client live — no-op when unconfigured                                   |
+| Settings             | live — `ASTRA_*` env + `.env`                                           |
+| Voice state machine  | live — IDLE → WAKING → LISTENING → TRANSCRIBING → THINKING → SPEAKING   |
+| Voice loop scaffold  | live — runs in lifespan, publishes typed events to broker               |
+| Audio I/O            | `MicrophoneSource` + `SpeakerSink` (sounddevice) — real / `SilentSource` synthetic |
+| Wake word            | `OpenWakeWordDetector` (stock `hey_jarvis`) — real / `ManualWake` synthetic |
+| VAD                  | `SileroVAD` (ONNX, ~2 MB) — real / `EnergyVAD` synthetic                |
+| STT                  | `WhisperSTT` (faster-whisper distil-large-v3) — real / `ScriptedSTT` synthetic |
+| Emotion              | `HeuristicEmotion` (RMS + pitch + ZCR) — real / `NeutralEmotion` synthetic |
+| TTS                  | `SupertonicTTS` (supertonic-3, 44.1 → 16 kHz) — real / `SilentTTS` synthetic |
+| Echo agent           | live — proves the pipeline before Phase 2's LangGraph agent             |
+| LangGraph agent      | Phase 2                                                                 |
+| Memory               | Phase 3                                                                 |
+| MCP tools            | Phase 4+                                                                |
+
+Set `ASTRA_VOICE_USE_REAL_ADAPTERS=true` (after `uv sync --extra voice`) to
+swap in the real adapters. Each stage independently falls back to its
+synthetic implementation if loading fails — check the `voice.*.real` /
+`voice.*.fallback` lines in the startup log to see what's live.
 
 ## Voice — try it live
 

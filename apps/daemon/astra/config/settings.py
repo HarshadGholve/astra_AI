@@ -69,6 +69,22 @@ class Settings(BaseSettings):
     voice_wake_grace_ms: int = 2_500
     voice_max_utterance_ms: int = 30_000
 
+    # When false, every stage stays on its synthetic implementation — useful
+    # for development without the voice extra installed, and for CI.
+    voice_use_real_adapters: bool = False
+    voice_input_device: str | None = None
+    voice_output_device: str | None = None
+
+    # Per-adapter model knobs.
+    voice_wake_model: str = "hey_jarvis"  # stock openWakeWord model
+    voice_wake_threshold: float = 0.5
+    voice_vad_threshold: float = 0.5
+    voice_stt_model: str = "distil-large-v3"
+    voice_stt_compute_type: str = "int8"
+    voice_stt_language: str | None = "en"
+    voice_tts_model: str = "supertonic-3"
+    voice_tts_voice: str = "F1"
+
     @property
     def is_dev(self) -> bool:
         return self.env == "dev"

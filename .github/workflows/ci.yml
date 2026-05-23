@@ -20,6 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # openWakeWord pins tflite-runtime which has no 3.13 wheels yet.
+        # Bump matrix when upstream catches up.
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4

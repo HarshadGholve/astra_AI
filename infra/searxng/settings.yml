@@ -1,0 +1,48 @@
+# SearXNG settings — Smart Astra local instance.
+# Enables JSON output so the daemon can parse results, allows the daemon's
+# host to query without rate-limiting, and trims noisy engines.
+
+use_default_settings: true
+
+general:
+  instance_name: "Astra Search"
+  privacypolicy_url: false
+  donation_url: false
+  contact_url: false
+  enable_metrics: false
+
+server:
+  secret_key: "change-me-locally"   # only used to sign internal cookies
+  limiter: false                    # no rate limiting for local daemon
+  image_proxy: false
+  port: 8080
+  bind_address: "0.0.0.0"
+  base_url: "http://127.0.0.1:8888/"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "en"
+  formats:
+    - html
+    - json
+
+ui:
+  static_use_hash: true
+  default_theme: simple
+  query_in_title: true
+  infinite_scroll: false
+
+engines:
+  - name: google
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: wikipedia
+    disabled: false
+  - name: wikidata
+    disabled: false
+  - name: reddit
+    disabled: true       # off by default; enable per-search via category

@@ -1,0 +1,121 @@
+# Smart Astra — Daemon
+
+The always-on Python service. Owns voice I/O, the LangGraph agent, memory, tools, and the scheduler. Speaks WebSocket + REST on `127.0.0.1:8765`.
+
+The desktop app (Tauri) is the daemon's window — close the app, the daemon keeps running.
+
+---
+
+## Quickstart
+
+```bash
+# from this directory
+uv sync                               # install + create .venv
+cp .env.example .env                  # optional overrides
+uv run smart-astra                    # start the daemon
+
+# in another terminal
+curl http://127.0.0.1:8765/health
+```
+
+You should see:
+
+```json
+{ "status": "ok", "version": "0.0.1", "env": "dev", "persona": "Astra" }
+```
+
+OpenAPI docs (dev only): http://127.0.0.1:8765/docs
+
+---
+
+## Layout
+
+```
+astra/
+├── api/                    # FastAPI app + WebSocket + event bus
+│   ├── app.py              # create_app() factory
+│   ├── events.py           # in-process pub/sub broker
+│   └── routes/
+│       ├── health.py       # /health, /readiness
+│       └── ws.py           # /ws — desktop app's live channel
+├── config/
+│   └── settings.py         # Pydantic Settings v2 (ASTRA_* env vars)
+├── observability/
+│   ├── logging.py          # structlog setup
+│   └── tracing.py          # Langfuse client (no-op when unconfigured)
+├── voice/                  # Phase 1
+├── agent/                  # Phase 2
+├── memory/                 # Phase 3
+├── tools/                  # Phase 4+
+└── main.py                 # uv run smart-astra entry
+```
+
+---
+
+## Configuration
+
+All settings are read from environment variables prefixed `ASTRA_`, falling back to `.env` at the daemon root, falling back to defaults.
+
+See [`.env.example`](.env.example) for the full surface. Defaults are sensible for local dev — no env file required.
+
+---
+
+## Development workflow
+
+```bash
+uv sync --all-extras                  # include dev deps
+uv run ruff format .                  # format
+uv run ruff check . --fix             # lint
+uv run mypy                           # typecheck (strict)
+uv run pytest                         # tests
+uv run pytest --cov=astra             # with coverage
+```
+
+Pre-commit hooks run all of the above on staged files:
+
+```bash
+# from repo root
+pre-commit install
+pre-commit run --all-files
+```
+
+---
+
+## Local infra
+
+Memory, search, fetch, and tracing need Docker services. From the **repo root**:
+
+```bash
+docker compose up -d                  # start everything
+docker compose up -d qdrant           # start one service
+docker compose logs -f langfuse
+docker compose down                   # stop, keep volumes
+```
+
+Services bind to `127.0.0.1` only:
+
+| Service   | URL                       | Used for                     |
+| --------- | ------------------------- | ---------------------------- |
+| Qdrant    | http://127.0.0.1:6333     | Vector store (Mem0 backing)  |
+| SearXNG   | http://127.0.0.1:8888     | Federated web search         |
+| Firecrawl | http://127.0.0.1:3002     | Page → clean markdown        |
+| Langfuse  | http://127.0.0.1:3000     | LLM trace explorer (web UI)  |
+
+None of these are required for Phase 0 — the daemon boots without them.
+
+---
+
+## What's wired vs. stub (Phase 0)
+
+| Layer               | Status                                              |
+| ------------------- | --------------------------------------------------- |
+| FastAPI app         | live — `/health`, `/readiness`, `/ws`, OpenAPI      |
+| WebSocket           | live — welcome, ping/pong, broker fan-out           |
+| Event bus           | live — async pub/sub with slow-subscriber dropping  |
+| Structured logging  | live — structlog, dev console + JSON modes          |
+| Langfuse tracing    | client live — no-op when unconfigured               |
+| Settings            | live — `ASTRA_*` env + `.env`                       |
+| Voice loop          | stub package — Phase 1                              |
+| Agent (LangGraph)   | stub package — Phase 2                              |
+| Memory              | stub package — Phase 3                              |
+| MCP tools           | stub package — Phase 4+                             |

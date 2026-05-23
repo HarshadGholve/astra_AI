@@ -1,0 +1,39 @@
+"""Shared pytest fixtures."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+# Set the env BEFORE astra.config is imported so the lru_cache picks it up.
+os.environ.setdefault("ASTRA_ENV", "test")
+os.environ.setdefault("ASTRA_LOG_LEVEL", "warning")
+
+
+@pytest.fixture(scope="session")
+def app() -> FastAPI:
+    # Imported here (not at module top) so the env vars above are applied
+    # before astra.config.settings is first imported.
+    from astra.api.app import create_app  # noqa: PLC0415
+
+    return create_app()
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(autouse=True)
+def _reset_broker() -> Iterator[None]:
+    """Each test gets a clean event broker."""
+    from astra.api.events import reset_broker_for_tests  # noqa: PLC0415
+
+    reset_broker_for_tests()
+    yield
+    reset_broker_for_tests()

@@ -10,7 +10,7 @@ introduced when Phase 2 lands. For now: `{"type": str, ...payload}`.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -31,15 +31,16 @@ class Broker:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._queue_max = queue_max
 
-    async def publish(self, event: dict[str, Any]) -> None:
+    async def publish(self, event: Mapping[str, Any]) -> None:
         if not self._subscribers:
             return
+        payload: dict[str, Any] = dict(event)
         dead: list[asyncio.Queue[dict[str, Any]]] = []
         for q in self._subscribers:
             try:
-                q.put_nowait(event)
+                q.put_nowait(payload)
             except asyncio.QueueFull:
-                _log.warning("broker.subscriber_lagging", event_type=event.get("type"))
+                _log.warning("broker.subscriber_lagging", event_type=payload.get("type"))
                 dead.append(q)
         for q in dead:
             self._subscribers.discard(q)

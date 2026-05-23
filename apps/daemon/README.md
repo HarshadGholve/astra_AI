@@ -105,17 +105,45 @@ None of these are required for Phase 0 — the daemon boots without them.
 
 ---
 
-## What's wired vs. stub (Phase 0)
+## What's wired vs. stub (Phase 1a)
 
-| Layer               | Status                                              |
-| ------------------- | --------------------------------------------------- |
-| FastAPI app         | live — `/health`, `/readiness`, `/ws`, OpenAPI      |
-| WebSocket           | live — welcome, ping/pong, broker fan-out           |
-| Event bus           | live — async pub/sub with slow-subscriber dropping  |
-| Structured logging  | live — structlog, dev console + JSON modes          |
-| Langfuse tracing    | client live — no-op when unconfigured               |
-| Settings            | live — `ASTRA_*` env + `.env`                       |
-| Voice loop          | stub package — Phase 1                              |
-| Agent (LangGraph)   | stub package — Phase 2                              |
-| Memory              | stub package — Phase 3                              |
-| MCP tools           | stub package — Phase 4+                             |
+| Layer                | Status                                                                |
+| -------------------- | --------------------------------------------------------------------- |
+| FastAPI app          | live — `/health`, `/readiness`, `/ws`, OpenAPI                        |
+| WebSocket            | live — welcome + ping/pong + broker fan-out                           |
+| Event bus            | live — async pub/sub with slow-subscriber dropping                    |
+| Structured logging   | live — structlog, dev console + JSON modes                            |
+| Langfuse tracing     | client live — no-op when unconfigured                                 |
+| Settings             | live — `ASTRA_*` env + `.env`                                         |
+| Voice state machine  | live — IDLE → WAKING → LISTENING → TRANSCRIBING → THINKING → SPEAKING |
+| Voice loop scaffold  | live — runs in lifespan, publishes typed events to broker             |
+| Wake word            | `ManualWake` — fires via `POST /voice/wake` (hold-to-talk surface)    |
+| VAD                  | `EnergyVAD` — RMS threshold; Silero arrives in Phase 1b               |
+| STT                  | `ScriptedSTT` — placeholder; faster-whisper arrives in Phase 1b       |
+| Emotion              | `NeutralEmotion` — always neutral; emotion2vec arrives in Phase 1b    |
+| TTS                  | `SilentTTS` — silence-shaped chunks; Sesame/Supertonic in Phase 1b    |
+| Echo agent           | live — proves the pipeline before Phase 2's LangGraph agent           |
+| LangGraph agent      | Phase 2                                                               |
+| Memory               | Phase 3                                                               |
+| MCP tools            | Phase 4+                                                              |
+
+## Voice — try it live
+
+```bash
+uv run smart-astra &                    # daemon starts with voice enabled
+curl -s http://127.0.0.1:8765/voice/state
+# {"running":true,"state":"idle"}
+
+# in another terminal, subscribe to events:
+websocat ws://127.0.0.1:8765/ws         # or any WS client
+
+# back in the first terminal:
+curl -X POST http://127.0.0.1:8765/voice/wake
+```
+
+You'll see `voice.wake_detected` then a state-transition stream over the
+WebSocket. With the synthetic `SilentSource` there's no speech to capture,
+so the loop times out the wake grace and returns to IDLE. The complete
+WAKING → LISTENING → TRANSCRIBING → THINKING → SPEAKING → IDLE path is
+exercised by `tests/test_voice_loop.py` against a `ScriptedSource` of loud
+frames. Phase 1b adds the real microphone source.

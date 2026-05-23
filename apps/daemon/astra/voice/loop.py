@@ -1,0 +1,289 @@
+"""VoiceLoop — the always-on orchestrator.
+
+Pulls frames from an `AudioSource`, advances a state machine, dispatches work
+to the wake / VAD / STT / emotion / agent / TTS stages, plays synthesised
+audio through an `AudioSink`, and publishes every transition to the broker.
+
+Built against the protocols in `stages.py` — every stage is replaceable.
+Tests construct a loop with all-synthetic stages and a `ScriptedSource`;
+production constructs it with real adapters in Phase 1b.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from dataclasses import dataclass
+
+from astra.api.events import Broker, get_broker
+from astra.observability.logging import get_logger
+from astra.voice.audio import AudioSink, AudioSource, Frame, NullSink, SilentSource
+from astra.voice.events import (
+    AgentTokenEvent,
+    FinalTranscriptEvent,
+    PartialTranscriptEvent,
+    StateChangedEvent,
+    TTSChunkEvent,
+    VoiceErrorEvent,
+    WakeDetectedEvent,
+)
+from astra.voice.stages import (
+    STT,
+    TTS,
+    VAD,
+    Agent,
+    AgentInput,
+    Emotion,
+    EnergyVAD,
+    ManualWake,
+    NeutralEmotion,
+    ScriptedSTT,
+    SilentTTS,
+    SpeakingStyle,
+    WakeWord,
+)
+from astra.voice.state import VoiceState, is_legal_transition
+
+_log = get_logger(__name__)
+
+
+@dataclass(slots=True)
+class VoiceLoopConfig:
+    """Knobs that control the loop's behavior without changing the stages."""
+
+    # How long of silence after speech onset before we close the utterance.
+    silence_timeout_ms: int = 800
+    # Max utterance length — hard cap to keep memory bounded.
+    max_utterance_ms: int = 30_000
+    # After wake-word fires, we wait this long for the user to start talking
+    # before returning to IDLE. Saves us from listening to dead air.
+    wake_grace_ms: int = 2_500
+    # Number of recent user turns the echo agent gets as history.
+    history_limit: int = 8
+
+
+class VoiceLoop:
+    """One-shot wake → listen → think → speak cycle, run forever."""
+
+    def __init__(
+        self,
+        *,
+        source: AudioSource | None = None,
+        sink: AudioSink | None = None,
+        wake: WakeWord | None = None,
+        vad: VAD | None = None,
+        stt: STT | None = None,
+        emotion: Emotion | None = None,
+        agent: Agent,
+        tts: TTS | None = None,
+        broker: Broker | None = None,
+        config: VoiceLoopConfig | None = None,
+    ) -> None:
+        self.source: AudioSource = source or SilentSource()
+        self.sink: AudioSink = sink or NullSink()
+        self.wake: WakeWord = wake or ManualWake()
+        self.vad: VAD = vad or EnergyVAD()
+        self.stt: STT = stt or ScriptedSTT(text="hello")
+        self.emotion: Emotion = emotion or NeutralEmotion()
+        self.agent = agent
+        self.tts: TTS = tts or SilentTTS()
+        self.broker = broker or get_broker()
+        self.config = config or VoiceLoopConfig()
+
+        self._state: VoiceState = VoiceState.IDLE
+        self._utterance: bytearray = bytearray()
+        # All "time" in the loop is *audio time* — frames accumulated since
+        # the user's turn began. In production audio comes in at real time
+        # so audio-ms ≈ wall-clock-ms; in tests this lets us drive synthetic
+        # sources faster than realtime without skewing the timing logic.
+        self._turn_audio_ms: int = 0
+        self._silence_run_ms: int = 0
+        self._history: list[str] = []
+        self._task: asyncio.Task[None] | None = None
+        self._stop_requested = False
+
+    # ------------------------------------------------------------------ public
+
+    @property
+    def state(self) -> VoiceState:
+        return self._state
+
+    async def start(self) -> None:
+        if self._task is not None:
+            return
+        await self.source.start()
+        await self.sink.start()
+        self._stop_requested = False
+        self._task = asyncio.create_task(self._run(), name="voice-loop")
+
+    async def stop(self) -> None:
+        self._stop_requested = True
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+        await self.source.stop()
+        await self.sink.stop()
+
+    # ------------------------------------------------------------------ loop
+
+    async def _run(self) -> None:
+        try:
+            async for frame in self.source.frames():
+                if self._stop_requested:
+                    break
+                await self._process_frame(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _log.exception("voice.loop_crashed", exc_info=exc)
+            await self._publish_error("loop", str(exc))
+
+    async def _process_frame(self, frame: Frame) -> None:
+        if self._state == VoiceState.IDLE:
+            det = await self.wake.feed(frame)
+            if det is not None:
+                await self._publish_wake(det.word, det.confidence)
+                await self._transition(VoiceState.WAKING)
+                self._utterance.clear()
+                self._turn_audio_ms = 0
+                self._silence_run_ms = 0
+            return
+
+        # All non-IDLE states advance the turn clock by one frame.
+        self._turn_audio_ms += frame.frame_ms
+
+        if self._state == VoiceState.WAKING:
+            decision = await self.vad.feed(frame)
+            if decision.is_speech:
+                self._utterance.extend(frame.samples)
+                await self._transition(VoiceState.LISTENING)
+                self._silence_run_ms = 0
+            elif self._turn_audio_ms >= self.config.wake_grace_ms:
+                await self._transition(VoiceState.IDLE)
+            return
+
+        if self._state == VoiceState.LISTENING:
+            decision = await self.vad.feed(frame)
+            self._utterance.extend(frame.samples)
+            if decision.is_speech:
+                self._silence_run_ms = 0
+            else:
+                self._silence_run_ms += frame.frame_ms
+
+            ended = (
+                self._silence_run_ms >= self.config.silence_timeout_ms
+                or self._turn_audio_ms >= self.config.max_utterance_ms
+            )
+            if ended:
+                await self._handle_utterance_end()
+            return
+
+    async def _handle_utterance_end(self) -> None:
+        await self._transition(VoiceState.TRANSCRIBING)
+        audio = bytes(self._utterance)
+        self._utterance.clear()
+
+        try:
+            # STT + emotion run concurrently — same audio, two analysers.
+            transcript_task = asyncio.create_task(
+                self.stt.transcribe(audio, sample_rate=self.source.sample_rate)
+            )
+            emotion_task = asyncio.create_task(
+                self.emotion.classify(audio, sample_rate=self.source.sample_rate)
+            )
+            transcript, emotion = await asyncio.gather(transcript_task, emotion_task)
+        except Exception as exc:
+            _log.exception("voice.stt_failed", exc_info=exc)
+            await self._publish_error("stt", str(exc))
+            await self._transition(VoiceState.IDLE)
+            return
+
+        await self.broker.publish(
+            PartialTranscriptEvent(type="voice.partial_transcript", text=transcript.text)
+        )
+        await self.broker.publish(
+            FinalTranscriptEvent(
+                type="voice.final_transcript",
+                text=transcript.text,
+                duration_ms=transcript.duration_ms,
+                emotion=emotion,
+            )
+        )
+
+        await self._transition(VoiceState.THINKING)
+        turn = AgentInput(
+            text=transcript.text,
+            emotion=emotion,
+            history=list(self._history),
+        )
+
+        reply_tokens: list[str] = []
+        try:
+            async for token in self.agent.respond(turn):
+                reply_tokens.append(token)
+                await self.broker.publish(
+                    AgentTokenEvent(type="agent.token", text=token, done=False)
+                )
+        except Exception as exc:
+            _log.exception("voice.agent_failed", exc_info=exc)
+            await self._publish_error("agent", str(exc))
+            await self._transition(VoiceState.IDLE)
+            return
+
+        reply = "".join(reply_tokens)
+        await self.broker.publish(AgentTokenEvent(type="agent.token", text="", done=True))
+
+        # Remember both sides of the exchange for the history window.
+        self._history.append(f"user: {transcript.text}")
+        self._history.append(f"astra: {reply}")
+        self._history = self._history[-self.config.history_limit * 2 :]
+
+        await self._speak(reply, style=SpeakingStyle())
+        await self._transition(VoiceState.IDLE)
+
+    async def _speak(self, text: str, *, style: SpeakingStyle) -> None:
+        await self._transition(VoiceState.SPEAKING)
+        try:
+            async for chunk in self.tts.synthesize(text, style=style):
+                await self.sink.play(chunk.samples)
+                await self.broker.publish(
+                    TTSChunkEvent(
+                        type="voice.tts_chunk",
+                        sequence=chunk.sequence,
+                        duration_ms=chunk.duration_ms,
+                        final=chunk.final,
+                    )
+                )
+            await self.sink.flush()
+        except Exception as exc:
+            _log.exception("voice.tts_failed", exc_info=exc)
+            await self._publish_error("tts", str(exc))
+
+    # --------------------------------------------------------------- helpers
+
+    async def _transition(self, to_state: VoiceState) -> None:
+        if not is_legal_transition(self._state, to_state):
+            _log.warning(
+                "voice.illegal_transition",
+                from_state=self._state.value,
+                to_state=to_state.value,
+            )
+        previous = self._state
+        self._state = to_state
+        await self.broker.publish(
+            StateChangedEvent(
+                type="voice.state_changed",
+                state=to_state.value,
+                previous=previous.value,
+            )
+        )
+
+    async def _publish_wake(self, word: str, confidence: float) -> None:
+        await self.broker.publish(
+            WakeDetectedEvent(type="voice.wake_detected", word=word, confidence=confidence)
+        )
+
+    async def _publish_error(self, stage: str, message: str) -> None:
+        await self.broker.publish(VoiceErrorEvent(type="voice.error", stage=stage, message=message))

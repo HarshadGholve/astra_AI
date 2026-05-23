@@ -9,13 +9,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from astra import __version__
-from astra.api.routes import health, ws
+from astra.api.routes import health, voice, ws
 from astra.config import get_settings
 from astra.observability import configure_logging, get_logger, init_tracing
+from astra.voice import VoiceLoop
+from astra.voice.build import build_voice_loop
 
 
 @asynccontextmanager
-async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(level=settings.log_level, json=settings.log_json)
     init_tracing()
@@ -27,10 +29,20 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         env=settings.env,
         host=settings.host,
         port=settings.port,
+        voice_enabled=settings.voice_enabled,
     )
+
+    voice_loop: VoiceLoop | None = None
+    if settings.voice_enabled:
+        voice_loop = build_voice_loop()
+        await voice_loop.start()
+        app.state.voice_loop = voice_loop
+
     try:
         yield
     finally:
+        if voice_loop is not None:
+            await voice_loop.stop()
         log.info("daemon.shutdown")
 
 
@@ -60,5 +72,6 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(ws.router)
+    app.include_router(voice.router)
 
     return app

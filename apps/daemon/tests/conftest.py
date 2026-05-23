@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 # Set the env BEFORE astra.config is imported so the lru_cache picks it up.
 os.environ.setdefault("ASTRA_ENV", "test")
 os.environ.setdefault("ASTRA_LOG_LEVEL", "warning")
+# Tests drive the loop directly; the lifespan auto-start would only add noise.
+os.environ.setdefault("ASTRA_VOICE_ENABLED", "false")
 
 
 @pytest.fixture(scope="session")

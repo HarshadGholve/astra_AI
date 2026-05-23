@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from langfuse import Langfuse
 
 _log = get_logger(__name__)
-_client: "Langfuse | _NullTracer | None" = None
+_client: Langfuse | _NullTracer | None = None
 _initialized = False
 
 
@@ -72,7 +72,7 @@ def init_tracing() -> None:
     _log.info("langfuse.enabled", host=settings.langfuse_host)
 
 
-def get_tracer() -> "Langfuse | _NullTracer":
+def get_tracer() -> Langfuse | _NullTracer:
     if not _initialized:
         init_tracing()
     # _initialized is True past this point, so _client is non-None.

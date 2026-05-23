@@ -116,8 +116,9 @@ Every choice is justified in [`docs/IMPLEMENTATION_PLAN.md §5`](docs/IMPLEMENTA
 
 | Phase | Theme                                            | Status      |
 | ----- | ------------------------------------------------ | ----------- |
-| 0     | Foundations — scaffolding, CI, docker-compose    | in progress |
-| 1     | Voice spine — wake → VAD → STT → emotion → TTS   | next        |
+| 0     | Foundations — scaffolding, CI, docker-compose    | done        |
+| 1a    | Voice spine — state machine, protocols, tests    | done        |
+| 1b    | Voice spine — real wake / VAD / STT / emotion / TTS | next     |
 | 2     | Agent + LLM router — LangGraph skeleton          | planned     |
 | 3     | Memory — Mem0 + nightly digest + tone control    | planned     |
 | 4     | Web agent — research and plan subgraphs          | planned     |

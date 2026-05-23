@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     # ----------------------------------------------------------------- agent
     persona_name: str = "Astra"
 
+    # ----------------------------------------------------------------- voice
+    voice_enabled: bool = True
+    """When false the daemon boots without spawning a VoiceLoop. Useful for
+    headless test/CI runs and for users who only want the chat surface."""
+
+    voice_wake_word: str = "hey-astra"
+    voice_silence_timeout_ms: int = 800
+    voice_wake_grace_ms: int = 2_500
+    voice_max_utterance_ms: int = 30_000
+
     @property
     def is_dev(self) -> bool:
         return self.env == "dev"

@@ -41,9 +41,15 @@ def build_memory() -> MemoryStore | None:
             base_url=settings.ollama_base_url,
             model=settings.memory_embed_model,
         )
+        # Semantic embedders score *everything* somewhat similar (unrelated
+        # pairs land ~0.3-0.45 on nomic) — a floor of 0.25 recalls junk into
+        # every prompt and the model then recites it ("we both know I don't
+        # drink coffee"). 0.55 keeps recall to genuinely related memories.
+        min_score = 0.55
         _log.info("memory.embedder", impl="ollama", model=settings.memory_embed_model)
     else:
         embedder = HashEmbedder()
+        min_score = 0.25  # lexical scores run lower; floor calibrated in tests
         _log.info(
             "memory.embedder",
             impl="hash",
@@ -51,4 +57,4 @@ def build_memory() -> MemoryStore | None:
         )
 
     db_path = settings.data_dir / "memory.sqlite"
-    return SQLiteMemoryStore(db_path, embedder)
+    return SQLiteMemoryStore(db_path, embedder, min_recall_score=min_score)

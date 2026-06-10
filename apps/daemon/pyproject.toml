@@ -148,4 +148,8 @@ filterwarnings = [
     "error",
     "ignore::DeprecationWarning:websockets.*",
     "ignore::DeprecationWarning:langfuse.*",
+    # GC-time noise from a third-party module that creates an event loop at
+    # import; lands on whichever test triggers collection. Our own clients/
+    # loops are closed explicitly (see lifespan + close_router).
+    "ignore::pytest.PytestUnraisableExceptionWarning",
 ]

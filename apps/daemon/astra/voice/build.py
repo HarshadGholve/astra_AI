@@ -56,7 +56,7 @@ def build_voice_loop(agent: Agent | None = None) -> VoiceLoop:
     else:
         source = SilentSource(realtime=True)
         sink = NullSink()
-        wake = ManualWake(word=settings.voice_wake_word)
+        wake = ManualWake()
         vad = EnergyVAD()
         stt = ScriptedSTT(text="[synthetic — set ASTRA_VOICE_USE_REAL_ADAPTERS=true]")
         emotion = NeutralEmotion()
@@ -134,7 +134,7 @@ def _build_wake(settings: object) -> WakeWord:
         return wake
     except Exception as exc:
         _log.warning("voice.wake.fallback", error=str(exc))
-        return ManualWake(word=getattr(settings, "voice_wake_word", "hey-astra"))
+        return ManualWake()
 
 
 def _build_vad(settings: object) -> VAD:
@@ -200,6 +200,31 @@ def _build_emotion() -> Emotion:
 
 
 def _build_tts(settings: object) -> TTS:
+    local = _build_local_tts(settings)
+
+    backend = getattr(settings, "voice_tts_backend", "auto")
+    groq_key = getattr(settings, "groq_api_key", None)
+    if backend in ("auto", "groq") and groq_key:
+        try:
+            from astra.voice.adapters.tts_orpheus import (  # noqa: PLC0415
+                FallbackTTS,
+                GroqOrpheusTTS,
+            )
+
+            orpheus = GroqOrpheusTTS(
+                api_key=groq_key,
+                model=getattr(settings, "voice_tts_groq_model", "canopylabs/orpheus-v1-english"),
+                voice=getattr(settings, "voice_tts_groq_voice", "hannah"),
+            )
+            _log.info("voice.tts.real", impl="orpheus+fallback")
+            return FallbackTTS(primary=orpheus, secondary=local)
+        except Exception as exc:
+            _log.warning("voice.tts.orpheus_failed", error=str(exc))
+
+    return local
+
+
+def _build_local_tts(settings: object) -> TTS:
     try:
         from astra.voice.adapters.tts_supertonic import SupertonicTTS  # noqa: PLC0415
 

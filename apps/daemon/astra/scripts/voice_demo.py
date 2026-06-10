@@ -72,7 +72,7 @@ async def _run() -> int:
     configure_logging(level=settings.log_level, json=False)
 
     print("\nSmart Astra — voice demo")
-    print(f"  wake word: {settings.voice_wake_word}")
+    print(f"  wake model: {settings.voice_wake_model} (threshold {settings.voice_wake_threshold})")
     print(f"  real adapters: {settings.voice_use_real_adapters}")
     print("  Ctrl+C to stop.\n")
 

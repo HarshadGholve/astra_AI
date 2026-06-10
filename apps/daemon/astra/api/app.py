@@ -56,6 +56,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             await aclose()  # drain in-flight memorisation
         if store is not None:
             await store.close()
+        from astra.llm.router import close_router  # noqa: PLC0415
+
+        await close_router()
         log.info("daemon.shutdown")
 
 

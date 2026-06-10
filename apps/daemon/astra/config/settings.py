@@ -111,7 +111,6 @@ class Settings(BaseSettings):
     """When false the daemon boots without spawning a VoiceLoop. Useful for
     headless test/CI runs and for users who only want the chat surface."""
 
-    voice_wake_word: str = "hey-astra"
     voice_silence_timeout_ms: int = 1_000
     voice_wake_grace_ms: int = 4_000
     voice_max_utterance_ms: int = 30_000
@@ -136,7 +135,10 @@ class Settings(BaseSettings):
 
     # Per-adapter model knobs.
     voice_wake_model: str = "hey_jarvis"  # stock openWakeWord model
-    voice_wake_threshold: float = 0.5
+    # Field data: genuine wake attempts score 0.52-0.96 — at 0.5 half of
+    # them are coin flips. 0.4 catches the marginal ones; false positives
+    # only cost a chime.
+    voice_wake_threshold: float = 0.4
     # Speech-START probability. Real laptop mics sit well below clean-speech
     # levels; 0.4 + the adapter's keep-hysteresis (0.6x) handles that.
     voice_vad_threshold: float = 0.4
@@ -145,6 +147,14 @@ class Settings(BaseSettings):
     voice_stt_language: str | None = "en"
     voice_tts_model: str = "supertonic-3"
     voice_tts_voice: str = "F1"
+
+    voice_tts_backend: Literal["auto", "groq", "local"] = "auto"
+    """auto = expressive Groq Orpheus when an API key is set (free tier:
+    100 requests/day), falling back to local Supertonic automatically on
+    rate limits or errors. "local" keeps synthesis on this machine."""
+
+    voice_tts_groq_model: str = "canopylabs/orpheus-v1-english"
+    voice_tts_groq_voice: str = "hannah"
 
     @property
     def is_dev(self) -> bool:

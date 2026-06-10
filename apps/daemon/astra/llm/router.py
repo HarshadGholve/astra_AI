@@ -325,3 +325,15 @@ def get_router() -> LLMRouter:
     if _router is None:
         _router = LLMRouter()
     return _router
+
+
+async def close_router() -> None:
+    """Close the shared router's connection pool. Call on daemon shutdown.
+
+    Clears the singleton so a subsequent get_router() builds a fresh one —
+    matters for tests, where each app lifespan runs on a new event loop.
+    """
+    global _router
+    if _router is not None:
+        await _router.aclose()
+        _router = None

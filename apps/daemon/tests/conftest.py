@@ -17,6 +17,10 @@ os.environ.setdefault("ASTRA_VOICE_ENABLED", "false")
 # Kill the Ollama reachability probe instantly (connection refused) so
 # build_agent() deterministically picks EchoAgent regardless of the host.
 os.environ.setdefault("ASTRA_OLLAMA_BASE_URL", "http://127.0.0.1:9")
+# Blank any real API keys from the developer's .env — explicit env vars
+# outrank the dotenv source, so tests never build real-keyed clients.
+os.environ.setdefault("ASTRA_GROQ_API_KEY", "")
+os.environ.setdefault("ASTRA_CEREBRAS_API_KEY", "")
 # Memory tests build their own stores on tmp_path; the lifespan store would
 # write SQLite into the real data dir.
 os.environ.setdefault("ASTRA_MEMORY_ENABLED", "false")

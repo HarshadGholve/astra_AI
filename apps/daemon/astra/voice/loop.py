@@ -22,6 +22,7 @@ from astra.observability.logging import get_logger
 from astra.voice.audio import AudioSink, AudioSource, Frame, NullSink, SilentSource
 from astra.voice.events import (
     AgentTokenEvent,
+    EmotionPayload,
     FinalTranscriptEvent,
     PartialTranscriptEvent,
     StateChangedEvent,
@@ -75,6 +76,23 @@ class VoiceLoopConfig:
     # speech starts. VAD takes 2-3 chunks to confirm speech, and without
     # this pre-roll the first syllable gets clipped ("hello" -> "ello").
     prebuffer_frames: int = 12
+
+
+def _style_for(emotion: EmotionPayload) -> SpeakingStyle:
+    """Tone-matched delivery (plan §3.3): meet the user where they are.
+
+    Tired/sad → slower and warmer; excited/happy → a touch more energy.
+    TTS engines apply what they support (Supertonic: pace; Orpheus reads
+    emotion from the text itself); richer mapping arrives with Sesame CSM.
+    """
+    label = emotion.get("label", "neutral")
+    if label in ("tired", "sad"):
+        return SpeakingStyle(warmth=0.8, energy=0.3, pace=0.92, pause_strategy="thoughtful")
+    if label in ("excited", "happy"):
+        return SpeakingStyle(warmth=0.6, energy=0.8, pace=1.08)
+    if label == "angry":
+        return SpeakingStyle(warmth=0.7, energy=0.4, pace=0.96, pause_strategy="thoughtful")
+    return SpeakingStyle()
 
 
 def _make_chime(sample_rate: int) -> bytes:
@@ -292,7 +310,7 @@ class VoiceLoop:
         self._history.append(f"astra: {reply}")
         self._history = self._history[-self.config.history_limit * 2 :]
 
-        await self._speak(reply, style=SpeakingStyle())
+        await self._speak(reply, style=_style_for(emotion))
 
         if self.config.follow_up_ms > 0:
             # Keep the conversation open: discard the audio captured while

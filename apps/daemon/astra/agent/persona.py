@@ -57,7 +57,12 @@ def build_system_prompt(
 
     if memories:
         memory_block = "\n".join(f"- {m}" for m in memories[:7])
-        prompt += f"\n\nWhat you remember about {user_name or 'the user'}:\n{memory_block}"
+        prompt += (
+            f"\n\nWhat you remember about {user_name or 'the user'}:\n{memory_block}\n"
+            "Use memories the way a friend does — only when they're actually "
+            "relevant to what was just said. Never recite them unprompted, "
+            "never show off that you remember things."
+        )
 
     if emotion is not None and emotion.get("label", "neutral") != "neutral":
         prompt += (

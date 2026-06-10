@@ -46,6 +46,19 @@ class Settings(BaseSettings):
     cerebras_api_key: str | None = None
     ollama_base_url: str = "http://127.0.0.1:11434"
 
+    llm_groq_base_url: str = "https://api.groq.com/openai/v1"
+    llm_cerebras_base_url: str = "https://api.cerebras.ai/v1"
+    llm_fast_model: str = "llama-3.1-8b-instant"
+    llm_heavy_model: str = "llama-3.3-70b-versatile"
+    llm_cerebras_model: str = "llama3.3-70b"
+    llm_ollama_model: str = "qwen2.5:3b-instruct"
+    llm_temperature: float = 0.6
+    # Replies are spoken aloud — cap them short by default.
+    llm_max_tokens: int = 512
+
+    user_name: str | None = None
+    """How Astra addresses you. Optional; Phase 3's memory learns it."""
+
     # --------------------------------------------------------------- self-hosted
     qdrant_url: str = "http://127.0.0.1:6333"
     searxng_url: str = "http://127.0.0.1:8888"

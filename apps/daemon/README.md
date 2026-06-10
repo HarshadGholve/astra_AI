@@ -1,6 +1,6 @@
 # Smart Astra — Daemon
 
-The always-on Python service. Owns voice I/O, the LangGraph agent, memory, tools, and the scheduler. Speaks WebSocket + REST on `127.0.0.1:8765`.
+The always-on Python service. Owns voice I/O, the conversation agent, memory, tools, and the scheduler. Speaks WebSocket + REST on `127.0.0.1:8765`.
 
 The desktop app (Tauri) is the daemon's window — close the app, the daemon keeps running.
 
@@ -43,12 +43,40 @@ astra/
 ├── observability/
 │   ├── logging.py          # structlog setup
 │   └── tracing.py          # Langfuse client (no-op when unconfigured)
-├── voice/                  # Phase 1
-├── agent/                  # Phase 2
+├── llm/
+│   ├── router.py           # Groq → Cerebras → Ollama fallback, streaming
+│   └── types.py            # ChatMessage, ModelTier
+├── agent/
+│   ├── persona.py          # Astra's voice — system prompt assembly
+│   ├── conversation.py     # perceive → recall → route → reason → respond
+│   ├── echo.py             # Phase 1 fallback brain (no LLM)
+│   └── build.py            # picks the brain based on what's reachable
+├── voice/                  # Phase 1 — loop, stages, real adapters
 ├── memory/                 # Phase 3
 ├── tools/                  # Phase 4+
 └── main.py                 # uv run smart-astra entry
 ```
+
+---
+
+## Talk to Astra (no microphone needed)
+
+The agent needs one LLM provider: set `ASTRA_GROQ_API_KEY` in `.env`
+(free tier at console.groq.com), or have [Ollama](https://ollama.com)
+running locally with a model pulled. With neither, the echo agent answers.
+
+```bash
+uv run smart-astra &
+
+curl -s localhost:8765/chat -X POST -H 'content-type: application/json' \
+     -d '{"text": "what should I cook tonight? something quick"}'
+# {"reply":"Pasta with marinara and some garlic bread. Can't go wrong with that."}
+```
+
+Short greetings route to the fast model tier; everything else gets the
+heavy one. If Groq rate-limits, the router slides to Cerebras, then to
+local Ollama (logging `llm.degraded_mode`). Replies stream as
+`agent.token` events over `/ws` while they generate.
 
 ---
 
@@ -123,8 +151,10 @@ None of these are required for Phase 0 — the daemon boots without them.
 | STT                  | `WhisperSTT` (faster-whisper distil-large-v3) — real / `ScriptedSTT` synthetic |
 | Emotion              | `HeuristicEmotion` (RMS + pitch + ZCR) — real / `NeutralEmotion` synthetic |
 | TTS                  | `SupertonicTTS` (supertonic-3, 44.1 → 16 kHz) — real / `SilentTTS` synthetic |
-| Echo agent           | live — proves the pipeline before Phase 2's LangGraph agent             |
-| LangGraph agent      | Phase 2                                                                 |
+| Conversation agent   | live — persona + tone awareness + tier routing (`astra/agent/conversation.py`) |
+| LLM router           | live — Groq → Cerebras → Ollama fallback, cooldowns, degraded flag      |
+| Echo agent           | live — automatic fallback when no LLM provider is reachable             |
+| Text chat            | live — `POST /chat`, same brain as voice, streams over `/ws`            |
 | Memory               | Phase 3                                                                 |
 | MCP tools            | Phase 4+                                                                |
 

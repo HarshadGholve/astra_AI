@@ -14,6 +14,9 @@ os.environ.setdefault("ASTRA_ENV", "test")
 os.environ.setdefault("ASTRA_LOG_LEVEL", "warning")
 # Tests drive the loop directly; the lifespan auto-start would only add noise.
 os.environ.setdefault("ASTRA_VOICE_ENABLED", "false")
+# Kill the Ollama reachability probe instantly (connection refused) so
+# build_agent() deterministically picks EchoAgent regardless of the host.
+os.environ.setdefault("ASTRA_OLLAMA_BASE_URL", "http://127.0.0.1:9")
 
 
 @pytest.fixture(scope="session")

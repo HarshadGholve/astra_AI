@@ -119,8 +119,8 @@ Every choice is justified in [`docs/IMPLEMENTATION_PLAN.md §5`](docs/IMPLEMENTA
 | 0     | Foundations — scaffolding, CI, docker-compose    | done        |
 | 1a    | Voice spine — state machine, protocols, tests    | done        |
 | 1b    | Voice spine — real wake / VAD / STT / emotion / TTS | done     |
-| 1c    | Voice spine — Sesame CSM + emotion2vec + hey_astra | next     |
-| 2     | Agent + LLM router — LangGraph skeleton          | planned     |
+| 2     | Agent + LLM router — persona, tiers, fallback    | done        |
+| 1c    | Voice polish — Sesame CSM + emotion2vec + hey_astra | next     |
 | 3     | Memory — Mem0 + nightly digest + tone control    | planned     |
 | 4     | Web agent — research and plan subgraphs          | planned     |
 | 5     | Desktop UI — Tauri 2, the orb, the chat surface  | planned     |

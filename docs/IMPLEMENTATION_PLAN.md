@@ -174,6 +174,17 @@ route      ← classifier: small_talk | research | plan | action | meta
 - Human-in-the-loop interrupts → e.g. confirm "delete this file?" before tool runs.
 - Has a mature ecosystem; alternatives (Pydantic-AI, CrewAI) are simpler but less battle-tested for this stateful workflow.
 
+> **Phase 2 decision note (June 2026):** the Phase 2 graph is a straight line
+> (`perceive → recall → route → reason → respond → remember`), so it shipped as
+> a hand-rolled typed pipeline in `astra/agent/conversation.py` — same node
+> names, same state shape, zero extra dependencies, and token streaming stays
+> fully under our broker's control. LangGraph adoption is deferred to Phase 4,
+> where the `research`/`plan` subgraphs and tool-confirmation interrupts are
+> the features that actually justify it. Migration is mechanical because the
+> node boundaries already match. The LLM router (`astra/llm/router.py`) talks
+> to Groq, Cerebras, and Ollama through their shared OpenAI-compatible API via
+> httpx — no provider SDKs.
+
 ### 2.5 Memory
 
 Three layers, all persistent:

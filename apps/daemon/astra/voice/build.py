@@ -28,12 +28,13 @@ from astra.voice.stages import (
 )
 
 if TYPE_CHECKING:
-    from astra.voice.stages import STT, TTS, VAD, WakeWord
+    from astra.voice.stages import STT, TTS, VAD, Agent, WakeWord
 
 _log = get_logger(__name__)
 
 
-def build_voice_loop() -> VoiceLoop:
+def build_voice_loop(agent: Agent | None = None) -> VoiceLoop:
+    """Assemble the loop. Pass `agent` to share one brain with /chat."""
     settings = get_settings()
 
     source: AudioSource
@@ -75,13 +76,14 @@ def build_voice_loop() -> VoiceLoop:
         vad=vad,
         stt=stt,
         emotion=emotion,
-        agent=EchoAgent(),
+        agent=agent if agent is not None else EchoAgent(),
         tts=tts,
         config=config,
     )
     _log.info(
         "voice.built",
         mode=mode,
+        agent=type(loop.agent).__name__,
         wake=type(wake).__name__,
         vad=type(vad).__name__,
         stt=type(stt).__name__,

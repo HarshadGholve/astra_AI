@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from astra import __version__
 from astra.agent import build_agent
-from astra.api.routes import chat, health, voice, ws
+from astra.api.routes import chat, health, memory, voice, ws
 from astra.config import get_settings
+from astra.memory import build_memory
 from astra.observability import configure_logging, get_logger, init_tracing
 from astra.voice import VoiceLoop
 from astra.voice.build import build_voice_loop
@@ -33,8 +34,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         voice_enabled=settings.voice_enabled,
     )
 
-    # One brain shared by the voice loop and the /chat route.
-    agent = build_agent()
+    # Memory + one brain, shared by the voice loop and the /chat route.
+    store = build_memory()
+    app.state.memory = store
+    agent = build_agent(memory=store)
     app.state.agent = agent
 
     voice_loop: VoiceLoop | None = None
@@ -48,6 +51,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if voice_loop is not None:
             await voice_loop.stop()
+        aclose = getattr(agent, "aclose", None)
+        if aclose is not None:
+            await aclose()  # drain in-flight memorisation
+        if store is not None:
+            await store.close()
         log.info("daemon.shutdown")
 
 
@@ -79,5 +87,6 @@ def create_app() -> FastAPI:
     app.include_router(ws.router)
     app.include_router(voice.router)
     app.include_router(chat.router)
+    app.include_router(memory.router)
 
     return app

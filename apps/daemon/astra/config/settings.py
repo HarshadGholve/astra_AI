@@ -57,7 +57,13 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 512
 
     user_name: str | None = None
-    """How Astra addresses you. Optional; Phase 3's memory learns it."""
+    """How Astra addresses you. Optional; memory learns it from conversation."""
+
+    # ----------------------------------------------------------------- memory
+    memory_enabled: bool = True
+    memory_embed_model: str = "nomic-embed-text"
+    """Ollama embedding model for semantic recall. When absent, memory still
+    works via lexical feature-hashing — just less clever about synonyms."""
 
     # --------------------------------------------------------------- self-hosted
     qdrant_url: str = "http://127.0.0.1:6333"

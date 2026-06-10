@@ -199,6 +199,18 @@ Three layers, all persistent:
 
 A small running document Mem0 maintains: communication style (terse vs chatty, casual vs formal), interests, current projects, mood history (7-day rolling), unanswered open loops. Rebuilt nightly by a summarizer agent and exposed read/write in the UI's Memory panel.
 
+> **Phase 3 decision note (June 2026):** shipped a lean local implementation
+> instead of Mem0 + Qdrant: a `MemoryStore` protocol
+> (`astra/memory/types.py`) with a SQLite store, embeddings from Ollama's
+> `nomic-embed-text` (feature-hashing fallback when Ollama is absent), and
+> salience extraction via one fast-tier LLM call per exchange. Recall is
+> brute-force cosine in-process — correct until the store holds tens of
+> thousands of memories. Zero new services, zero new Python deps, and the
+> daemon's `/memory` routes already expose the inspector the UI needs.
+> Mem0 + Qdrant remain the documented upgrade path behind the same protocol
+> if scale or extraction quality demands it. The nightly digest job arrives
+> with the scheduler in Phase 7.
+
 ### 2.6 Tools — via MCP
 
 Smart Astra is an **[MCP](https://modelcontextprotocol.io) host**. Tools are MCP servers, mostly running as subprocesses on localhost. Adding a new capability = adding an MCP server, not editing the agent.

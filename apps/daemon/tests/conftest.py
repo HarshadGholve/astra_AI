@@ -17,6 +17,9 @@ os.environ.setdefault("ASTRA_VOICE_ENABLED", "false")
 # Kill the Ollama reachability probe instantly (connection refused) so
 # build_agent() deterministically picks EchoAgent regardless of the host.
 os.environ.setdefault("ASTRA_OLLAMA_BASE_URL", "http://127.0.0.1:9")
+# Memory tests build their own stores on tmp_path; the lifespan store would
+# write SQLite into the real data dir.
+os.environ.setdefault("ASTRA_MEMORY_ENABLED", "false")
 
 
 @pytest.fixture(scope="session")

@@ -51,8 +51,11 @@ astra/
 │   ├── conversation.py     # perceive → recall → route → reason → respond
 │   ├── echo.py             # Phase 1 fallback brain (no LLM)
 │   └── build.py            # picks the brain based on what's reachable
+├── memory/
+│   ├── store.py            # SQLite + cosine recall + dedup + profile
+│   ├── embedder.py         # Ollama nomic-embed-text · hashing fallback
+│   └── extraction.py       # fast-tier LLM picks what's worth keeping
 ├── voice/                  # Phase 1 — loop, stages, real adapters
-├── memory/                 # Phase 3
 ├── tools/                  # Phase 4+
 └── main.py                 # uv run smart-astra entry
 ```
@@ -155,7 +158,7 @@ None of these are required for Phase 0 — the daemon boots without them.
 | LLM router           | live — Groq → Cerebras → Ollama fallback, cooldowns, degraded flag      |
 | Echo agent           | live — automatic fallback when no LLM provider is reachable             |
 | Text chat            | live — `POST /chat`, same brain as voice, streams over `/ws`            |
-| Memory               | Phase 3                                                                 |
+| Memory               | live — SQLite + Ollama embeddings, LLM fact extraction, `/memory` API   |
 | MCP tools            | Phase 4+                                                                |
 
 Set `ASTRA_VOICE_USE_REAL_ADAPTERS=true` (after `uv sync --extra voice`) to

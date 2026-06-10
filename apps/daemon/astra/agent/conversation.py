@@ -18,13 +18,19 @@ instead of raising — the voice loop must never go silent.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
 
 from astra.agent.persona import build_system_prompt
 from astra.config import get_settings
 from astra.llm import ChatMessage, LLMRouter, LLMUnavailableError, ModelTier
+from astra.memory.extraction import extract_facts
 from astra.observability.logging import get_logger
 from astra.voice.stages import AgentInput
+
+if TYPE_CHECKING:
+    from astra.memory.types import MemoryStore
 
 _log = get_logger(__name__)
 
@@ -44,36 +50,73 @@ class ConversationAgent:
         *,
         persona_name: str | None = None,
         user_name: str | None = None,
+        memory: MemoryStore | None = None,
     ) -> None:
         self._router = router
         self._persona_name = persona_name or get_settings().persona_name
         self._user_name = user_name
+        self.memory = memory
+        # Background memorisation tasks — kept referenced so they survive,
+        # awaited on aclose() so tests are deterministic.
+        self._bg_tasks: set[asyncio.Task[None]] = set()
 
     # ------------------------------------------------------------- pipeline
 
     async def respond(self, turn: AgentInput) -> AsyncIterator[str]:
         # perceive — the voice loop already attached text + emotion; nothing
         # to normalise yet (audio prosody features arrive with Phase 1c).
-        # recall — Phase 3 will fetch memories from Mem0 here.
+
+        # recall — relevant memories + the user's name, if known.
         memories: list[str] = []
+        user_name = self._user_name
+        if self.memory is not None:
+            items = await self.memory.recall(turn.text, limit=5)
+            memories = [item.text for item in items]
+            user_name = await self.memory.get_profile("name") or user_name
 
         # route — pick the model tier.
         tier = self._route(turn)
 
         # reason + respond — one streamed LLM call carries both for now;
         # they split when Phase 4 adds tool use between them.
-        messages = self._build_messages(turn, memories)
-        _log.info("agent.turn", tier=tier, words=len(turn.text.split()))
+        messages = self._build_messages(turn, memories, user_name)
+        _log.info("agent.turn", tier=tier, words=len(turn.text.split()), recalled=len(memories))
 
+        reply_parts: list[str] = []
         try:
             async for token in self._router.stream(messages, tier=tier):
+                reply_parts.append(token)
                 yield token
         except LLMUnavailableError:
             _log.warning("agent.llm_unavailable")
             yield _OFFLINE_APOLOGY
+            return
 
-        # remember — Phase 3 will write salient facts to Mem0 here. The
-        # voice loop keeps the rolling transcript history for us already.
+        # remember — extraction runs in the background so it never delays
+        # the spoken reply.
+        if self.memory is not None and reply_parts:
+            task = asyncio.create_task(
+                self._memorize(turn.text, "".join(reply_parts)),
+                name="agent-memorize",
+            )
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
+
+    async def aclose(self) -> None:
+        """Wait for in-flight memorisation. Call on shutdown / in tests."""
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
+
+    async def _memorize(self, user_text: str, reply: str) -> None:
+        assert self.memory is not None
+        try:
+            extraction = await extract_facts(self._router, user_text, reply)
+            if extraction.name:
+                await self.memory.set_profile("name", extraction.name)
+            for fact in extraction.facts:
+                await self.memory.remember(fact, kind="fact")
+        except Exception as exc:
+            _log.warning("agent.memorize_failed", error=str(exc))
 
     # ------------------------------------------------------------- steps
 
@@ -84,10 +127,12 @@ class ConversationAgent:
             return "fast"
         return "heavy"
 
-    def _build_messages(self, turn: AgentInput, memories: list[str]) -> list[ChatMessage]:
+    def _build_messages(
+        self, turn: AgentInput, memories: list[str], user_name: str | None
+    ) -> list[ChatMessage]:
         system = build_system_prompt(
             persona_name=self._persona_name,
-            user_name=self._user_name,
+            user_name=user_name,
             emotion=turn.emotion,
             memories=memories,
         )

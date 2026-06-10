@@ -31,8 +31,12 @@ if TYPE_CHECKING:
 
 _log = get_logger(__name__)
 
-# Silero VAD v5 ONNX — chunk size in samples at 16 kHz.
+# Silero VAD v5 ONNX — chunk size in samples at 16 kHz. The model input is
+# the chunk PREPENDED with the last 64 samples of the previous chunk
+# ("context"), i.e. 576 samples total. Feeding a bare 512 yields ~0.0
+# probabilities for everything — silently. Ask me how I know.
 _CHUNK_SAMPLES = 512
+_CONTEXT_SAMPLES = 64
 
 _MODEL_URL = (
     "https://github.com/snakers4/silero-vad/raw/refs/heads/master"
@@ -70,6 +74,8 @@ class SileroVAD:
         self._np: Any = None
         # LSTM hidden state — 2 layers, batch 1, 128 features, float32.
         self._state: npt.NDArray[Any] | None = None
+        # Trailing 64 samples of the previous chunk, prepended to the next.
+        self._context: npt.NDArray[Any] | None = None
         self._sr_array: npt.NDArray[Any] | None = None
         self._buffer: bytearray = bytearray()
         self._sample_rate: int = 16_000
@@ -95,6 +101,7 @@ class SileroVAD:
         )
         self._np = np
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._context = np.zeros((1, _CONTEXT_SAMPLES), dtype=np.float32)
         self._sr_array = np.array(self._sample_rate, dtype=np.int64)
         _log.info("vad.silero_loaded", model=str(path), threshold=self.threshold)
 
@@ -118,12 +125,15 @@ class SileroVAD:
         # Normalise to float32 in [-1, 1].
         chunk = chunk_int16.astype(np.float32) / 32768.0
         chunk = chunk.reshape(1, -1)
+        # v5 input = [context | chunk] (576 samples at 16 kHz).
+        model_input = np.concatenate([self._context, chunk], axis=1)
 
         prob_out, new_state = self._session.run(
             None,
-            {"input": chunk, "state": self._state, "sr": self._sr_array},
+            {"input": model_input, "state": self._state, "sr": self._sr_array},
         )
         self._state = new_state
+        self._context = chunk[:, -_CONTEXT_SAMPLES:]
         prob = float(prob_out.item())
         return VADDecision(is_speech=prob >= self.threshold, confidence=prob)
 
@@ -131,4 +141,5 @@ class SileroVAD:
         if self._np is None:
             return
         self._state = self._np.zeros((2, 1, 128), dtype=self._np.float32)
+        self._context = self._np.zeros((1, _CONTEXT_SAMPLES), dtype=self._np.float32)
         self._buffer.clear()

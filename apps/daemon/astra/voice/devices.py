@@ -13,6 +13,7 @@ Module-level imports are deferred so the daemon still boots when the
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
@@ -121,10 +122,23 @@ class MicrophoneSource:
             return
         payload = bytes(indata)
         try:
-            self._loop.call_soon_threadsafe(self._queue.put_nowait, payload)
+            self._loop.call_soon_threadsafe(self._enqueue, payload)
         except RuntimeError:
             # Loop already closed during shutdown — ignore.
             return
+
+    def _enqueue(self, payload: bytes) -> None:
+        """Ring-buffer put: drop the oldest frame when full.
+
+        The frame loop stalls while STT + LLM + TTS run, so the queue WILL
+        fill during any reply longer than ~2 s. Dropping the oldest keeps
+        the buffer fresh; raising QueueFull (the default) spams the event
+        loop with exceptions and keeps stale audio instead.
+        """
+        if self._queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                self._queue.get_nowait()
+        self._queue.put_nowait(payload)
 
 
 # ---------------------------------------------------------------------------

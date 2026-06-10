@@ -79,7 +79,7 @@ class Settings(BaseSettings):
 
     voice_wake_word: str = "hey-astra"
     voice_silence_timeout_ms: int = 800
-    voice_wake_grace_ms: int = 2_500
+    voice_wake_grace_ms: int = 4_000
     voice_max_utterance_ms: int = 30_000
 
     # When false, every stage stays on its synthetic implementation — useful

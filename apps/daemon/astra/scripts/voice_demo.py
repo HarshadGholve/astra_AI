@@ -72,7 +72,12 @@ async def _run() -> int:
     print(f"  real adapters: {settings.voice_use_real_adapters}")
     print("  Ctrl+C to stop.\n")
 
-    loop = build_voice_loop()
+    # Same brain selection as the daemon — ConversationAgent when Groq /
+    # Ollama is reachable, echo otherwise. (Without this the demo always
+    # echoed, which is exactly as dumb as it sounds.)
+    from astra.agent import build_agent  # noqa: PLC0415 — after env defaults
+
+    loop = build_voice_loop(agent=build_agent())
     await loop.start()
 
     stop = asyncio.Event()

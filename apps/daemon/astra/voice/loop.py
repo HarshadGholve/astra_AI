@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
+from collections import deque
 from dataclasses import dataclass
 
 from astra.api.events import Broker, get_broker
@@ -56,10 +58,31 @@ class VoiceLoopConfig:
     # Max utterance length — hard cap to keep memory bounded.
     max_utterance_ms: int = 30_000
     # After wake-word fires, we wait this long for the user to start talking
-    # before returning to IDLE. Saves us from listening to dead air.
-    wake_grace_ms: int = 2_500
+    # before returning to IDLE. Field testing showed 2.5 s is too tight —
+    # people need a beat to realise the assistant heard them.
+    wake_grace_ms: int = 4_000
     # Number of recent user turns the echo agent gets as history.
     history_limit: int = 8
+    # Play a short chime when the wake word fires, so the user knows the
+    # assistant is listening. Without it people talk into dead air or wait
+    # for an acknowledgment that never comes.
+    wake_chime: bool = True
+    # Frames of audio kept while WAKING and prepended to the utterance when
+    # speech starts. VAD takes 2-3 chunks to confirm speech, and without
+    # this pre-roll the first syllable gets clipped ("hello" -> "ello").
+    prebuffer_frames: int = 12
+
+
+def _make_chime(sample_rate: int) -> bytes:
+    """A soft two-tone rising chime, ~200 ms, int16 mono."""
+    out = bytearray()
+    for freq, dur_ms in ((660.0, 90), (990.0, 110)):
+        n = sample_rate * dur_ms // 1000
+        for i in range(n):
+            env = min(1.0, i / (n * 0.15)) * (1.0 - i / n)
+            val = int(0.22 * env * 32767 * math.sin(2 * math.pi * freq * i / sample_rate))
+            out += val.to_bytes(2, "little", signed=True)
+    return bytes(out)
 
 
 class VoiceLoop:
@@ -101,6 +124,8 @@ class VoiceLoop:
         self._history: list[str] = []
         self._task: asyncio.Task[None] | None = None
         self._stop_requested = False
+        self._prebuffer: deque[bytes] = deque(maxlen=self.config.prebuffer_frames)
+        self._chime = _make_chime(self.sink.sample_rate) if self.config.wake_chime else b""
 
     # ------------------------------------------------------------------ public
 
@@ -147,17 +172,28 @@ class VoiceLoop:
                 await self._publish_wake(det.word, det.confidence)
                 await self._transition(VoiceState.WAKING)
                 self._utterance.clear()
+                self._prebuffer.clear()
                 self._turn_audio_ms = 0
                 self._silence_run_ms = 0
+                # Fresh VAD state per turn — last turn's LSTM tail shouldn't
+                # color this one's endpointing.
+                await self.vad.reset()
+                if self._chime:
+                    await self.sink.play(self._chime)
             return
 
         # All non-IDLE states advance the turn clock by one frame.
         self._turn_audio_ms += frame.frame_ms
 
         if self._state == VoiceState.WAKING:
+            self._prebuffer.append(frame.samples)
             decision = await self.vad.feed(frame)
             if decision.is_speech:
-                self._utterance.extend(frame.samples)
+                # Seed the utterance with the pre-roll so the first syllable
+                # (spoken while VAD was still deciding) isn't clipped.
+                for samples in self._prebuffer:
+                    self._utterance.extend(samples)
+                self._prebuffer.clear()
                 await self._transition(VoiceState.LISTENING)
                 self._silence_run_ms = 0
             elif self._turn_audio_ms >= self.config.wake_grace_ms:

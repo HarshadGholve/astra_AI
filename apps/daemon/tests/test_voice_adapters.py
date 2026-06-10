@@ -209,8 +209,10 @@ async def test_supertonic_tts_chunks_audio_and_resamples() -> None:
     pytest.importorskip("supertonic")
     import numpy as np  # noqa: PLC0415
 
-    # SDK returns (wav_44.1k_float32, duration). Make a 200 ms tone.
-    wav = np.zeros(44_100 // 5, dtype=np.float32)
+    # The real SDK returns shape (1, N) float32 at 44.1 kHz — 2-D. This is
+    # the regression test for the field bug where resample_poly ran on the
+    # batch axis and the device played 44.1 kHz audio at 16 kHz.
+    wav = np.zeros((1, 44_100 // 5), dtype=np.float32)  # 200 ms tone
     duration = np.array([wav.size / 44_100], dtype=np.float32)
     sdk = MagicMock()
     sdk.synthesize.return_value = (wav, duration)
@@ -229,8 +231,91 @@ async def test_supertonic_tts_chunks_audio_and_resamples() -> None:
     # Total resampled samples should be ~200ms at 16kHz = 3200 samples.
     total_samples = sum(len(c.samples) // 2 for c in chunks)
     assert 2_900 <= total_samples <= 3_500
-    # Sequences are monotonic from 1.
+    # Sequences are monotonic from 1, and every chunk is ≤30 ms — no
+    # whole-utterance mega-chunk followed by empties.
     assert [c.sequence for c in chunks] == list(range(1, len(chunks) + 1))
+    assert all(0 < c.duration_ms <= 30 for c in chunks)
+
+
+async def test_supertonic_streams_per_sentence() -> None:
+    pytest.importorskip("supertonic")
+    import numpy as np  # noqa: PLC0415
+
+    sdk = MagicMock()
+    sdk.synthesize.return_value = (
+        np.zeros((1, 44_100 // 10), dtype=np.float32),
+        np.array([0.1], dtype=np.float32),
+    )
+    sdk.get_voice_style.return_value = MagicMock()
+
+    with patch("supertonic.TTS", return_value=sdk):
+        from astra.voice.adapters.tts_supertonic import SupertonicTTS  # noqa: PLC0415
+        from astra.voice.stages import SpeakingStyle  # noqa: PLC0415
+
+        tts = SupertonicTTS()
+        chunks = [
+            c
+            async for c in tts.synthesize(
+                "First sentence here. Second sentence too!", style=SpeakingStyle()
+            )
+        ]
+
+    # One synthesize call per sentence; only the very last chunk is final.
+    assert sdk.synthesize.call_count == 2
+    assert sum(1 for c in chunks if c.final) == 1
+    assert chunks[-1].final is True
+
+
+def test_sentence_splitter_glues_short_fragments() -> None:
+    pytest.importorskip("supertonic")
+    from astra.voice.adapters.tts_supertonic import _split_sentences  # noqa: PLC0415
+
+    assert _split_sentences("Hello there. How are you today?") == [
+        "Hello there.",
+        "How are you today?",
+    ]
+    # Short fragments merge forward instead of paying synth overhead alone.
+    assert _split_sentences("Yes. I think we should go tomorrow morning.") == [
+        "Yes. I think we should go tomorrow morning."
+    ]
+    assert _split_sentences("No punctuation at all") == ["No punctuation at all"]
+
+
+# ---------------------------------------------------------------------------
+# Groq Whisper STT — respx-mocked HTTP.
+# ---------------------------------------------------------------------------
+
+
+async def test_groq_stt_transcribes_wav_upload() -> None:
+    import io  # noqa: PLC0415
+    import wave  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+    import respx  # noqa: PLC0415
+
+    from astra.voice.adapters.stt_groq import GroqWhisperSTT  # noqa: PLC0415
+
+    captured: dict[str, bytes] = {}
+
+    def _respond(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.content
+        return httpx.Response(200, json={"text": "  hello world "})
+
+    with respx.mock:
+        respx.post("https://api.groq.test/v1/audio/transcriptions").mock(side_effect=_respond)
+        stt = GroqWhisperSTT(api_key="gk", base_url="https://api.groq.test/v1")
+        transcript = await stt.transcribe(b"\x00\x01" * 16_000, sample_rate=16_000)
+        await stt.aclose()
+
+    assert transcript.text == "hello world"
+    assert transcript.duration_ms == 1000
+    # The multipart body contains a valid WAV at the right sample rate.
+    body = captured["body"]
+    wav_start = body.find(b"RIFF")
+    assert wav_start != -1
+    with wave.open(io.BytesIO(body[wav_start:][: 44 + 32_000]), "rb") as wav:
+        assert wav.getframerate() == 16_000
+        assert wav.getnchannels() == 1
 
 
 async def test_supertonic_skips_empty_text() -> None:

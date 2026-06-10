@@ -148,16 +148,36 @@ def _build_vad(settings: object) -> VAD:
 
 
 def _build_stt(settings: object) -> STT:
+    backend = getattr(settings, "voice_stt_backend", "auto")
+    groq_key = getattr(settings, "groq_api_key", None)
+
+    # Groq Whisper: ~300 ms per utterance vs several seconds for local
+    # faster-whisper on a no-GPU machine. Free tier allows 7.2K audio-sec/hr.
+    if backend in ("auto", "groq") and groq_key:
+        try:
+            from astra.voice.adapters.stt_groq import GroqWhisperSTT  # noqa: PLC0415
+
+            stt: STT = GroqWhisperSTT(
+                api_key=groq_key,
+                language=getattr(settings, "voice_stt_language", "en"),
+            )
+            _log.info("voice.stt.real", impl="groq-whisper-turbo")
+            return stt
+        except Exception as exc:
+            _log.warning("voice.stt.groq_failed", error=str(exc))
+    elif backend == "groq" and not groq_key:
+        _log.warning("voice.stt.groq_requested_without_key", falling_back="local")
+
     try:
         from astra.voice.adapters.stt_whisper import WhisperSTT  # noqa: PLC0415
 
-        stt = WhisperSTT(
+        local_stt: STT = WhisperSTT(
             model=getattr(settings, "voice_stt_model", "distil-large-v3"),
             compute_type=getattr(settings, "voice_stt_compute_type", "int8"),
             language=getattr(settings, "voice_stt_language", "en"),
         )
-        _log.info("voice.stt.real")
-        return stt
+        _log.info("voice.stt.real", impl="faster-whisper-local")
+        return local_stt
     except Exception as exc:
         _log.warning("voice.stt.fallback", error=str(exc))
         return ScriptedSTT(text="[stt unavailable]")

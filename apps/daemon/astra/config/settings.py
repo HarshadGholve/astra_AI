@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DAEMON_ROOT = Path(__file__).resolve().parents[2]
@@ -48,13 +48,34 @@ class Settings(BaseSettings):
 
     llm_groq_base_url: str = "https://api.groq.com/openai/v1"
     llm_cerebras_base_url: str = "https://api.cerebras.ai/v1"
-    llm_fast_model: str = "llama-3.1-8b-instant"
-    llm_heavy_model: str = "llama-3.3-70b-versatile"
+
+    # Model POOLS per tier (comma-separated in env). Groq's free-tier
+    # limits are per model — separate TPM/RPD buckets — so a pool
+    # multiplies effective quota: a 429 benches one model for a minute
+    # while its siblings keep serving. Pool members chosen from the
+    # free-tier table at console.groq.com/docs/rate-limits:
+    #   llama-3.3-70b-versatile        1K RPD · 12K TPM · 100K TPD
+    #   llama-4-scout-17b-16e-instruct 1K RPD · 30K TPM · 500K TPD
+    #   openai/gpt-oss-120b            1K RPD ·  8K TPM · 200K TPD
+    llm_fast_models: list[str] = ["llama-3.1-8b-instant"]
+    llm_heavy_models: list[str] = [
+        "llama-3.3-70b-versatile",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "openai/gpt-oss-120b",
+    ]
     llm_cerebras_model: str = "llama3.3-70b"
     llm_ollama_model: str = "qwen2.5:3b-instruct"
     llm_temperature: float = 0.6
     # Replies are spoken aloud — cap them short by default.
     llm_max_tokens: int = 512
+
+    @field_validator("llm_fast_models", "llm_heavy_models", mode="before")
+    @classmethod
+    def _split_csv(cls, value: object) -> object:
+        """Allow ASTRA_LLM_HEAVY_MODELS=a,b,c alongside JSON lists."""
+        if isinstance(value, str) and not value.lstrip().startswith("["):
+            return [m.strip() for m in value.split(",") if m.strip()]
+        return value
 
     user_name: str | None = None
     """How Astra addresses you. Optional; memory learns it from conversation."""
@@ -93,6 +114,10 @@ class Settings(BaseSettings):
     voice_use_real_adapters: bool = False
     voice_input_device: str | None = None
     voice_output_device: str | None = None
+
+    voice_stt_backend: Literal["auto", "groq", "local"] = "auto"
+    """auto = Groq Whisper when an API key is set (fast, ~300 ms), local
+    faster-whisper otherwise. Set "local" to keep all audio on this machine."""
 
     # Per-adapter model knobs.
     voice_wake_model: str = "hey_jarvis"  # stock openWakeWord model

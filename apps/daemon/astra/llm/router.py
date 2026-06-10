@@ -42,22 +42,47 @@ class LLMUnavailableError(RuntimeError):
     """Every configured provider failed or is cooling down."""
 
 
+# Rate-limit cooldown for a single model slot (per-model TPM/RPM windows
+# are one minute on Groq, so a minute on the bench is the natural unit).
+_RATE_LIMIT_COOLDOWN_S = 60.0
+
+
+@dataclass(slots=True)
+class ModelSlot:
+    """One concrete model within a provider, with its own rate-limit state.
+
+    Groq's free-tier limits are PER MODEL (separate TPM/RPD buckets), so
+    spreading a tier across several models multiplies the effective quota.
+    A slot that returns 429 cools down alone; its siblings keep serving.
+    """
+
+    name: str
+    cooldown_until: float = 0.0
+
+    def available(self, now: float) -> bool:
+        return now >= self.cooldown_until
+
+    def cool(self, now: float, *, seconds: float = _RATE_LIMIT_COOLDOWN_S) -> None:
+        self.cooldown_until = now + seconds
+
+
 @dataclass(slots=True)
 class Provider:
-    """One OpenAI-compatible endpoint plus its per-tier model names."""
+    """One OpenAI-compatible endpoint plus its per-tier model pools."""
 
     name: str
     base_url: str
     api_key: str | None
-    fast_model: str
-    heavy_model: str
+    fast_models: list[ModelSlot]
+    heavy_models: list[ModelSlot]
 
-    # Failure tracking — mutated by the router.
+    # Provider-level failure tracking (connect errors, 5xx) — mutated by
+    # the router. Rate limits are tracked per ModelSlot instead.
     failure_times: list[float] = field(default_factory=list)
     cooldown_until: float = 0.0
 
-    def model_for(self, tier: ModelTier) -> str:
-        return self.fast_model if tier == "fast" else self.heavy_model
+    def slots_for(self, tier: ModelTier) -> list[ModelSlot]:
+        return self.fast_models if tier == "fast" else self.heavy_models
 
     def available(self, now: float) -> bool:
         return now >= self.cooldown_until
@@ -74,6 +99,10 @@ class Provider:
         self.failure_times.clear()
 
 
+def _slots(models: list[str]) -> list[ModelSlot]:
+    return [ModelSlot(name=m) for m in models]
+
+
 def _build_providers() -> list[Provider]:
     """Provider priority list from settings. Order matters."""
     s = get_settings()
@@ -84,8 +113,8 @@ def _build_providers() -> list[Provider]:
                 name="groq",
                 base_url=s.llm_groq_base_url,
                 api_key=s.groq_api_key,
-                fast_model=s.llm_fast_model,
-                heavy_model=s.llm_heavy_model,
+                fast_models=_slots(s.llm_fast_models),
+                heavy_models=_slots(s.llm_heavy_models),
             )
         )
     if s.cerebras_api_key:
@@ -94,8 +123,8 @@ def _build_providers() -> list[Provider]:
                 name="cerebras",
                 base_url=s.llm_cerebras_base_url,
                 api_key=s.cerebras_api_key,
-                fast_model=s.llm_cerebras_model,
-                heavy_model=s.llm_cerebras_model,
+                fast_models=_slots([s.llm_cerebras_model]),
+                heavy_models=_slots([s.llm_cerebras_model]),
             )
         )
     # Ollama is always in the list — it fails fast at request time when the
@@ -106,8 +135,8 @@ def _build_providers() -> list[Provider]:
             name="ollama",
             base_url=f"{s.ollama_base_url.rstrip('/')}/v1",
             api_key=None,
-            fast_model=s.llm_ollama_model,
-            heavy_model=s.llm_ollama_model,
+            fast_models=_slots([s.llm_ollama_model]),
+            heavy_models=_slots([s.llm_ollama_model]),
         )
     )
     return providers
@@ -153,42 +182,62 @@ class LLMRouter:
 
         last_error: Exception | None = None
         for provider in candidates:
-            model = provider.model_for(tier)
-            # Typed as Any: langfuse v2's `.generation` isn't in the v3 stubs,
-            # and the _NullTracer mirrors whatever surface we use.
-            tracer: Any = get_tracer()
-            generation = tracer.generation(
-                name=f"chat.{tier}",
-                model=model,
-                input=messages,
-                metadata={"provider": provider.name},
-            )
-            try:
-                stream = self._stream_from(provider, model, messages, temperature, max_tokens)
-                first = await anext(stream)
-            except StopAsyncIteration:
-                # Empty-but-successful stream: treat as a valid empty reply.
+            for slot in provider.slots_for(tier):
+                if not slot.available(time.monotonic()):
+                    continue
+                # Typed as Any: langfuse v2's `.generation` isn't in the v3
+                # stubs, and the _NullTracer mirrors whatever surface we use.
+                tracer: Any = get_tracer()
+                generation = tracer.generation(
+                    name=f"chat.{tier}",
+                    model=slot.name,
+                    input=messages,
+                    metadata={"provider": provider.name},
+                )
+                try:
+                    stream = self._stream_from(
+                        provider, slot.name, messages, temperature, max_tokens
+                    )
+                    first = await anext(stream)
+                except StopAsyncIteration:
+                    # Empty-but-successful stream: a valid empty reply.
+                    provider.record_success()
+                    self._note_serving(provider)
+                    generation.end(output="")
+                    return
+                except httpx.HTTPStatusError as exc:
+                    generation.end(output=f"[error: {exc}]")
+                    last_error = exc
+                    if exc.response.status_code == 429:
+                        # Rate limit is per model — bench this slot only and
+                        # try its sibling, staying on the same provider.
+                        slot.cool(time.monotonic())
+                        _log.warning(
+                            "llm.model_rate_limited",
+                            provider=provider.name,
+                            model=slot.name,
+                        )
+                        continue
+                    provider.record_failure(time.monotonic())
+                    _log.warning("llm.provider_failed", provider=provider.name, error=str(exc))
+                    break  # non-429 HTTP error → next provider
+                except Exception as exc:
+                    provider.record_failure(time.monotonic())
+                    generation.end(output=f"[error: {exc}]")
+                    _log.warning("llm.provider_failed", provider=provider.name, error=str(exc))
+                    last_error = exc
+                    break  # connect/timeout → next provider
+
+                # First token arrived — this slot owns the rest of the turn.
                 provider.record_success()
                 self._note_serving(provider)
-                generation.end(output="")
+                collected: list[str] = [first]
+                yield first
+                async for token in stream:
+                    collected.append(token)
+                    yield token
+                generation.end(output="".join(collected))
                 return
-            except Exception as exc:
-                provider.record_failure(time.monotonic())
-                generation.end(output=f"[error: {exc}]")
-                _log.warning("llm.provider_failed", provider=provider.name, error=str(exc))
-                last_error = exc
-                continue
-
-            # First token arrived — this provider owns the rest of the turn.
-            provider.record_success()
-            self._note_serving(provider)
-            collected: list[str] = [first]
-            yield first
-            async for token in stream:
-                collected.append(token)
-                yield token
-            generation.end(output="".join(collected))
-            return
 
         raise LLMUnavailableError(f"all providers failed (last: {last_error})") from last_error
 

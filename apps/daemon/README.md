@@ -151,11 +151,11 @@ None of these are required for Phase 0 — the daemon boots without them.
 | Audio I/O            | `MicrophoneSource` + `SpeakerSink` (sounddevice) — real / `SilentSource` synthetic |
 | Wake word            | `OpenWakeWordDetector` (stock `hey_jarvis`) — real / `ManualWake` synthetic |
 | VAD                  | `SileroVAD` (ONNX, ~2 MB) — real / `EnergyVAD` synthetic                |
-| STT                  | `WhisperSTT` (faster-whisper distil-large-v3) — real / `ScriptedSTT` synthetic |
+| STT                  | `GroqWhisperSTT` (whisper-large-v3-turbo, ~300 ms) → `WhisperSTT` local → `ScriptedSTT` |
 | Emotion              | `HeuristicEmotion` (RMS + pitch + ZCR) — real / `NeutralEmotion` synthetic |
 | TTS                  | `SupertonicTTS` (supertonic-3, 44.1 → 16 kHz) — real / `SilentTTS` synthetic |
 | Conversation agent   | live — persona + tone awareness + tier routing (`astra/agent/conversation.py`) |
-| LLM router           | live — Groq → Cerebras → Ollama fallback, cooldowns, degraded flag      |
+| LLM router           | live — Groq → Cerebras → Ollama; per-model pools rotate on 429 (separate free-tier quotas per model) |
 | Echo agent           | live — automatic fallback when no LLM provider is reachable             |
 | Text chat            | live — `POST /chat`, same brain as voice, streams over `/ws`            |
 | Memory               | live — SQLite + Ollama embeddings, LLM fact extraction, `/memory` API   |

@@ -13,6 +13,7 @@ moves into a small `TTSRouter` shared by both.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -25,6 +26,20 @@ _log = get_logger(__name__)
 _NATIVE_RATE = 44_100
 _OUTPUT_RATE = DEFAULT_SAMPLE_RATE  # 16 kHz — what the rest of the loop uses
 _CHUNK_MS = 30
+
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _split_sentences(text: str) -> list[str]:
+    """Split for streamed synthesis; glue tiny fragments ("Yes.") forward."""
+    raw = [s.strip() for s in _SENTENCE_BOUNDARY.split(text.strip()) if s.strip()]
+    merged: list[str] = []
+    for sentence in raw:
+        if merged and len(merged[-1]) <= 10:
+            merged[-1] = f"{merged[-1]} {sentence}"
+        else:
+            merged.append(sentence)
+    return merged or [text.strip()]
 
 
 class SupertonicTTS:
@@ -80,34 +95,50 @@ class SupertonicTTS:
         # lands in Phase 1c.
         speed = max(0.6, min(1.6, 1.05 * style.pace))
 
-        # Run synthesis in a thread — the SDK call is blocking.
-        wav, _duration = await asyncio.to_thread(
-            self._tts.synthesize,
-            text=text,
+        # Sentence-streamed: synthesize one sentence at a time so playback
+        # starts after the first sentence, not after the whole reply. On
+        # this class of CPU that cuts time-to-first-audio by ~Nx for an
+        # N-sentence reply.
+        sentences = _split_sentences(text)
+        seq = 0
+        for index, sentence in enumerate(sentences):
+            pcm = await asyncio.to_thread(self._synth_one, sentence, speed)
+            last_sentence = index == len(sentences) - 1
+
+            chunk_samples = self.sample_rate * _CHUNK_MS // 1000
+            total = int(pcm.size)
+            for start in range(0, total, chunk_samples):
+                end = min(start + chunk_samples, total)
+                seq += 1
+                yield TTSChunk(
+                    sequence=seq,
+                    samples=pcm[start:end].tobytes(),
+                    sample_rate=self.sample_rate,
+                    final=last_sentence and end >= total,
+                )
+                # Yield to the loop so events stream in real time.
+                await asyncio.sleep(0)
+
+    def _synth_one(self, sentence: str, speed: float) -> Any:
+        """Blocking: synthesize one sentence → 1-D int16 at self.sample_rate."""
+        assert self._tts is not None and self._np is not None
+        np = self._np
+
+        wav, _duration = self._tts.synthesize(
+            text=sentence,
             voice_style=self._style,
             total_steps=self.total_steps,
             speed=speed,
-            silence_duration=0.2,
+            silence_duration=0.15,
         )
 
-        np = self._np
-        # wav is float32 mono at _NATIVE_RATE. Resample if needed.
+        # The SDK returns shape (1, N). Flatten BEFORE resampling —
+        # resample_poly's default axis is 0, and resampling the batch axis
+        # of a (1, N) array silently does nothing to the audio. The field
+        # symptom: 44.1 kHz audio played at 16 kHz, i.e. demonic noises.
+        wav = np.asarray(wav, dtype=np.float32).reshape(-1)
         if self.sample_rate != _NATIVE_RATE:
             wav = self._resample_poly(wav, self.sample_rate, _NATIVE_RATE)
 
-        # Clip and convert to int16.
         wav = np.clip(wav, -1.0, 1.0)
-        pcm = (wav * 32767.0).astype(np.int16)
-
-        chunk_samples = self.sample_rate * _CHUNK_MS // 1000
-        total = pcm.size
-        for seq, start in enumerate(range(0, total, chunk_samples), start=1):
-            end = min(start + chunk_samples, total)
-            yield TTSChunk(
-                sequence=seq,
-                samples=pcm[start:end].tobytes(),
-                sample_rate=self.sample_rate,
-                final=end >= total,
-            )
-            # Yield to the loop so events stream in real time.
-            await asyncio.sleep(0)
+        return (wav * 32767.0).astype(np.int16)

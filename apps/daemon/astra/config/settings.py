@@ -8,12 +8,13 @@ Resolution order, highest to lowest:
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DAEMON_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = DAEMON_ROOT.parents[1]
@@ -57,8 +58,11 @@ class Settings(BaseSettings):
     #   llama-3.3-70b-versatile        1K RPD · 12K TPM · 100K TPD
     #   llama-4-scout-17b-16e-instruct 1K RPD · 30K TPM · 500K TPD
     #   openai/gpt-oss-120b            1K RPD ·  8K TPM · 200K TPD
-    llm_fast_models: list[str] = ["llama-3.1-8b-instant"]
-    llm_heavy_models: list[str] = [
+    # NoDecode: pydantic-settings would otherwise JSON-decode list fields at
+    # the env-source layer — before any validator runs — and crash on the
+    # CSV syntax we document in .env.example.
+    llm_fast_models: Annotated[list[str], NoDecode] = ["llama-3.1-8b-instant"]
+    llm_heavy_models: Annotated[list[str], NoDecode] = [
         "llama-3.3-70b-versatile",
         "meta-llama/llama-4-scout-17b-16e-instruct",
         "openai/gpt-oss-120b",
@@ -72,9 +76,12 @@ class Settings(BaseSettings):
     @field_validator("llm_fast_models", "llm_heavy_models", mode="before")
     @classmethod
     def _split_csv(cls, value: object) -> object:
-        """Allow ASTRA_LLM_HEAVY_MODELS=a,b,c alongside JSON lists."""
-        if isinstance(value, str) and not value.lstrip().startswith("["):
-            return [m.strip() for m in value.split(",") if m.strip()]
+        """Accept both CSV (a,b,c) and JSON (["a","b"]) in env values."""
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith("["):
+                return json.loads(text)
+            return [m.strip() for m in text.split(",") if m.strip()]
         return value
 
     user_name: str | None = None

@@ -25,7 +25,7 @@ def test_chat_returns_joined_reply(client: TestClient) -> None:
 
     r = client.post("/chat", json={"text": "hi"})
     assert r.status_code == 200
-    assert r.json() == {"reply": "hello from astra"}
+    assert r.json() == {"reply": "hello from astra", "sources": []}
     assert agent.turns[0].text == "hi"
 
 

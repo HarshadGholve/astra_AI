@@ -20,6 +20,7 @@ from astra.observability.logging import get_logger
 from astra.voice.stages import Agent
 
 if TYPE_CHECKING:
+    from astra.agent.research import ResearchPipeline
     from astra.memory.types import MemoryStore
 
 _log = get_logger(__name__)
@@ -40,10 +41,25 @@ def build_agent(memory: MemoryStore | None = None) -> Agent:
     has_local = _ollama_reachable(settings.ollama_base_url)
 
     if has_cloud or has_local:
+        router = get_router()
+
+        research: ResearchPipeline | None = None
+        if settings.research_enabled:
+            from astra.agent.research import ResearchPipeline  # noqa: PLC0415
+            from astra.tools.web_fetch import WebFetcher  # noqa: PLC0415
+            from astra.tools.web_search import build_search  # noqa: PLC0415
+
+            research = ResearchPipeline(
+                router,
+                build_search(settings.searxng_url),
+                WebFetcher(),
+            )
+
         agent: Agent = ConversationAgent(
-            get_router(),
+            router,
             user_name=settings.user_name,
             memory=memory,
+            research=research,
         )
         _log.info(
             "agent.built",
@@ -51,6 +67,7 @@ def build_agent(memory: MemoryStore | None = None) -> Agent:
             cloud=has_cloud,
             ollama=has_local,
             memory=memory is not None,
+            research=research is not None,
         )
         return agent
 

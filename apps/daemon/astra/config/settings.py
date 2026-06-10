@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     user_name: str | None = None
     """How Astra addresses you. Optional; memory learns it from conversation."""
 
+    # ---------------------------------------------------------------- research
+    research_enabled: bool = True
+    """Web research route: search (SearXNG when up, DuckDuckGo otherwise),
+    read top pages, answer with citations."""
+
     # ----------------------------------------------------------------- memory
     memory_enabled: bool = True
     memory_embed_model: str = "nomic-embed-text"

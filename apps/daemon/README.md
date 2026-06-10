@@ -159,7 +159,8 @@ None of these are required for Phase 0 — the daemon boots without them.
 | Echo agent           | live — automatic fallback when no LLM provider is reachable             |
 | Text chat            | live — `POST /chat`, same brain as voice, streams over `/ws`            |
 | Memory               | live — SQLite + Ollama embeddings, LLM fact extraction, `/memory` API   |
-| MCP tools            | Phase 4+                                                                |
+| Web research         | live — route classifier → search (SearXNG/DuckDuckGo) → read pages → cited answer with live source events |
+| MCP tools            | Phase 6                                                                 |
 
 Set `ASTRA_VOICE_USE_REAL_ADAPTERS=true` (after `uv sync --extra voice`) to
 swap in the real adapters. Each stage independently falls back to its

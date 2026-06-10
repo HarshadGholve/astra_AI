@@ -17,6 +17,8 @@ dependencies = [
     "python-dotenv>=1.0",
     "httpx>=0.28",
     "langfuse>=2.55",
+    "ddgs>=9.14.4",
+    "trafilatura>=2.1.0",
 ]
 
 [project.optional-dependencies]
@@ -132,6 +134,8 @@ module = [
     "scipy.*",
     "soundfile.*",
     "supertonic.*",
+    "ddgs.*",
+    "trafilatura.*",
 ]
 ignore_missing_imports = true
 

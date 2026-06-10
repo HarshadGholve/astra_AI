@@ -51,6 +51,11 @@ _EVENT_FORMATTERS = {
         f"  timeout  no speech in {e['grace_ms']} ms — max VAD prob {e['max_vad_prob']:.2f}"
         f"  (threshold not reached; try ASTRA_VOICE_VAD_THRESHOLD lower or run astra-mic-check)"
     ),
+    "research.started": lambda e: (
+        f"  research {e['question']!r}\n           queries: {', '.join(e['queries'])}"
+    ),
+    "research.source_found": lambda e: f"  source   {e['title'][:60]}  ({e['url']})",
+    "research.page_read": lambda e: f"  read     {e['url']}  ({e['chars']} chars)",
 }
 
 

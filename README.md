@@ -121,9 +121,9 @@ Every choice is justified in [`docs/IMPLEMENTATION_PLAN.md §5`](docs/IMPLEMENTA
 | 1b    | Voice spine — real wake / VAD / STT / emotion / TTS | done     |
 | 2     | Agent + LLM router — persona, tiers, fallback    | done        |
 | 3     | Memory — recall, extraction, profile, inspector  | done        |
-| 1c    | Voice polish — Sesame CSM + emotion2vec + hey_astra | next     |
-| 4     | Web agent — research and plan subgraphs          | planned     |
-| 5     | Desktop UI — Tauri 2, the orb, the chat surface  | planned     |
+| 4     | Web agent — research route with live citations   | done        |
+| 5     | Desktop UI — Tauri 2, the orb, the chat surface  | next        |
+| 1c    | Voice polish — Sesame CSM + emotion2vec + hey_astra | planned  |
 | 6     | OS actions — filesystem, shell, browser, screen  | planned     |
 | 7     | Proactive behavior — scheduler + notifier agent  | planned     |
 | 8     | Polish — custom voice, installer, full test net  | ongoing     |

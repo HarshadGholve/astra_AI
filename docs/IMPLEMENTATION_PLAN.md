@@ -231,6 +231,19 @@ Smart Astra is an **[MCP](https://modelcontextprotocol.io) host**. Tools are MCP
 
 **Travel planning** uses `web-search` + `web-fetch` orchestrated by the `plan` subgraph — no special "travel tool" needed.
 
+> **Phase 4 decision note (June 2026):** shipped with the zero-infra pattern
+> rather than mandatory Docker services. Search is a `SearchProvider`
+> protocol: SearXNG is used automatically when its container is reachable;
+> otherwise DuckDuckGo via the `ddgs` library — research works out of the
+> box. Fetching uses `trafilatura` (pure-Python article extraction) instead
+> of self-hosted Firecrawl; Firecrawl remains the upgrade if JS rendering is
+> ever needed. The research subgraph lives in `astra/agent/research.py`
+> (decompose → search → fetch → synthesize with [n] citations, streaming,
+> events for the UI's source cards); routing is a fast-tier LLM classifier
+> with a keyword-heuristic fallback. Exit criterion measured at 5.8 s
+> against the 30 s target. MCP-server packaging of these tools arrives with
+> Phase 6 alongside the OS tools.
+
 ### 2.7 Orchestrator / API
 
 | Component | Choice |

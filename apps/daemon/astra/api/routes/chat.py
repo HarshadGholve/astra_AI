@@ -31,8 +31,14 @@ class ChatRequest(BaseModel):
     )
 
 
+class SourceOut(BaseModel):
+    title: str
+    url: str
+
+
 class ChatResponse(BaseModel):
     reply: str
+    sources: list[SourceOut] = []
 
 
 @router.post("/chat")
@@ -54,4 +60,6 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
         await broker.publish(AgentTokenEvent(type="agent.token", text=token, done=False))
     await broker.publish(AgentTokenEvent(type="agent.token", text="", done=True))
 
-    return ChatResponse(reply="".join(tokens))
+    # Research turns carry their sources (plan §6: cite or stay quiet).
+    sources = [SourceOut(title=s.title, url=s.url) for s in getattr(agent, "last_sources", [])]
+    return ChatResponse(reply="".join(tokens), sources=sources)

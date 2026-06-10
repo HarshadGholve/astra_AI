@@ -63,10 +63,14 @@ class MicrophoneSource:
         frame_ms: int = DEFAULT_FRAME_MS,
         device: int | str | None = None,
         queue_max: int = 64,
+        gain: float = 1.0,
     ) -> None:
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
         self.device = device
+        # Software gain for quiet laptop mics — applied per frame with
+        # clipping. 2-4x rescues marginal VAD/STT input; 1.0 is a no-op.
+        self.gain = gain
         self._frame_samples = sample_rate * frame_ms // 1000
         self._queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=queue_max)
         self._stream: Any = None
@@ -120,12 +124,21 @@ class MicrophoneSource:
             _log.warning("mic.callback_status", status=str(status))
         if self._loop is None:
             return
-        payload = bytes(indata)
+        payload = self._apply_gain(bytes(indata))
         try:
             self._loop.call_soon_threadsafe(self._enqueue, payload)
         except RuntimeError:
             # Loop already closed during shutdown — ignore.
             return
+
+    def _apply_gain(self, payload: bytes) -> bytes:
+        if self.gain == 1.0:
+            return payload
+        import numpy as np  # noqa: PLC0415 — voice extra is present with sounddevice
+
+        samples = np.frombuffer(payload, dtype=np.int16).astype(np.float32)
+        boosted = np.clip(samples * self.gain, -32768.0, 32767.0)
+        return boosted.astype(np.int16).tobytes()  # type: ignore[no-any-return]
 
     def _enqueue(self, payload: bytes) -> None:
         """Ring-buffer put: drop the oldest frame when full.

@@ -112,9 +112,13 @@ class Settings(BaseSettings):
     headless test/CI runs and for users who only want the chat surface."""
 
     voice_wake_word: str = "hey-astra"
-    voice_silence_timeout_ms: int = 800
+    voice_silence_timeout_ms: int = 1_000
     voice_wake_grace_ms: int = 4_000
     voice_max_utterance_ms: int = 30_000
+
+    voice_mic_gain: float = 1.0
+    """Software boost for quiet mics (2-4 typical). Run astra-mic-check
+    to see whether you need it."""
 
     # When false, every stage stays on its synthetic implementation — useful
     # for development without the voice extra installed, and for CI.
@@ -129,7 +133,9 @@ class Settings(BaseSettings):
     # Per-adapter model knobs.
     voice_wake_model: str = "hey_jarvis"  # stock openWakeWord model
     voice_wake_threshold: float = 0.5
-    voice_vad_threshold: float = 0.5
+    # Speech-START probability. Real laptop mics sit well below clean-speech
+    # levels; 0.4 + the adapter's keep-hysteresis (0.6x) handles that.
+    voice_vad_threshold: float = 0.4
     voice_stt_model: str = "distil-large-v3"
     voice_stt_compute_type: str = "int8"
     voice_stt_language: str | None = "en"

@@ -106,6 +106,7 @@ def _build_devices(settings: object) -> tuple[AudioSource, AudioSink]:
 
         source: AudioSource = MicrophoneSource(
             device=getattr(settings, "voice_input_device", None) or None,
+            gain=getattr(settings, "voice_mic_gain", 1.0),
         )
         sink: AudioSink = SpeakerSink(
             device=getattr(settings, "voice_output_device", None) or None,

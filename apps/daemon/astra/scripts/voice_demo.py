@@ -47,6 +47,10 @@ _EVENT_FORMATTERS = {
         f"{'  (final)' if e.get('final') else ''}"
     ),
     "voice.error": lambda e: f"  error    [{e.get('stage', '?')}] {e.get('message', '')}",
+    "voice.wake_timeout": lambda e: (
+        f"  timeout  no speech in {e['grace_ms']} ms — max VAD prob {e['max_vad_prob']:.2f}"
+        f"  (threshold not reached; try ASTRA_VOICE_VAD_THRESHOLD lower or run astra-mic-check)"
+    ),
 }
 
 

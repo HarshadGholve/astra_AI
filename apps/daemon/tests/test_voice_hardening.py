@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+import pytest
+
 from astra.agent.echo import EchoAgent
 from astra.api.events import Broker
 from astra.voice.audio import Frame, NullSink, ScriptedSource
@@ -15,6 +17,7 @@ from astra.voice.stages import (
     NeutralEmotion,
     SilentTTS,
     Transcript,
+    VADDecision,
 )
 
 SILENT_FRAME = Frame(samples=b"\x00\x00" * 480)
@@ -172,3 +175,38 @@ async def test_mic_enqueue_drops_oldest_when_full() -> None:
 
 def test_default_wake_grace_is_4s() -> None:
     assert VoiceLoopConfig().wake_grace_ms == 4_000
+
+
+async def test_wake_timeout_publishes_max_vad_diagnostic() -> None:
+    """When grace expires, the loop reports how close VAD got — the number
+    that turns 'it doesn't hear me' into a one-line config fix."""
+
+    class FixedConfidenceVAD(EnergyVAD):
+        async def feed(self, frame: Frame) -> VADDecision:
+            decision = await super().feed(frame)
+            return VADDecision(is_speech=False, confidence=max(decision.confidence, 0.31))
+
+    broker = Broker()
+    wake = ManualWake()
+    loop = VoiceLoop(
+        source=ScriptedSource([SILENT_FRAME] * 30),
+        wake=wake,
+        vad=FixedConfidenceVAD(threshold=0.9),
+        agent=EchoAgent(token_delay_ms=0),
+        broker=broker,
+        config=VoiceLoopConfig(wake_grace_ms=300),  # 10 frames
+    )
+    async with broker.subscribe() as q:
+        wake.trigger()
+        await loop.start()
+        timeout_event = None
+        try:
+            while timeout_event is None:
+                event = await asyncio.wait_for(q.get(), timeout=2.0)
+                if event.get("type") == "voice.wake_timeout":
+                    timeout_event = event
+        finally:
+            await loop.stop()
+
+    assert timeout_event["max_vad_prob"] == pytest.approx(0.31)
+    assert timeout_event["grace_ms"] == 300

@@ -126,6 +126,7 @@ class VoiceLoop:
         self._stop_requested = False
         self._prebuffer: deque[bytes] = deque(maxlen=self.config.prebuffer_frames)
         self._chime = _make_chime(self.sink.sample_rate) if self.config.wake_chime else b""
+        self._waking_max_vad: float = 0.0
 
     # ------------------------------------------------------------------ public
 
@@ -175,6 +176,7 @@ class VoiceLoop:
                 self._prebuffer.clear()
                 self._turn_audio_ms = 0
                 self._silence_run_ms = 0
+                self._waking_max_vad = 0.0
                 # Fresh VAD state per turn — last turn's LSTM tail shouldn't
                 # color this one's endpointing.
                 await self.vad.reset()
@@ -188,6 +190,7 @@ class VoiceLoop:
         if self._state == VoiceState.WAKING:
             self._prebuffer.append(frame.samples)
             decision = await self.vad.feed(frame)
+            self._waking_max_vad = max(self._waking_max_vad, decision.confidence)
             if decision.is_speech:
                 # Seed the utterance with the pre-roll so the first syllable
                 # (spoken while VAD was still deciding) isn't clipped.
@@ -197,6 +200,20 @@ class VoiceLoop:
                 await self._transition(VoiceState.LISTENING)
                 self._silence_run_ms = 0
             elif self._turn_audio_ms >= self.config.wake_grace_ms:
+                # The single most useful number for diagnosing "it doesn't
+                # hear me": how close VAD got to its start threshold.
+                _log.warning(
+                    "voice.wake_timeout",
+                    max_vad_prob=round(self._waking_max_vad, 3),
+                    grace_ms=self.config.wake_grace_ms,
+                )
+                await self.broker.publish(
+                    {
+                        "type": "voice.wake_timeout",
+                        "max_vad_prob": round(self._waking_max_vad, 3),
+                        "grace_ms": self.config.wake_grace_ms,
+                    }
+                )
                 await self._transition(VoiceState.IDLE)
             return
 

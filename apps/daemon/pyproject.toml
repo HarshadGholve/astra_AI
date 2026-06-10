@@ -46,6 +46,7 @@ voice = [
 [project.scripts]
 smart-astra = "astra.main:main"
 astra-voice-demo = "astra.scripts.voice_demo:main"
+astra-mic-check = "astra.scripts.mic_check:main"
 
 [build-system]
 requires = ["hatchling"]

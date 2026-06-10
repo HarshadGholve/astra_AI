@@ -60,15 +60,25 @@ def _fetch_model(cache_dir: str | None) -> Path:
 
 
 class SileroVAD:
-    """Implements the `VAD` protocol from astra.voice.stages."""
+    """Implements the `VAD` protocol with start/keep hysteresis.
+
+    Real-world mic audio (laptop mics, distance, room tone) produces lower
+    probabilities than clean studio speech, and probs dip mid-word. Two
+    thresholds fix both failure modes: speech *starts* at `threshold` and
+    *stays alive* down to `keep_threshold`, so a marginal mic doesn't get
+    its sentences chopped at every consonant.
+    """
 
     def __init__(
         self,
         *,
-        threshold: float = 0.5,
+        threshold: float = 0.4,
+        keep_threshold: float | None = None,
         cache_dir: str | None = None,
     ) -> None:
         self.threshold = threshold
+        self.keep_threshold = keep_threshold if keep_threshold is not None else threshold * 0.6
+        self._speaking = False
         self._cache_dir = cache_dir
         self._session: Any = None
         self._np: Any = None
@@ -116,9 +126,9 @@ class SileroVAD:
         self._buffer.extend(frame.samples)
         chunk_bytes = _CHUNK_SAMPLES * 2  # int16
         if len(self._buffer) < chunk_bytes:
-            # Not enough yet — return the last decision as "non-speech" with
-            # zero confidence to avoid jitter.
-            return VADDecision(is_speech=False, confidence=0.0)
+            # Not enough yet — repeat the current speaking state rather than
+            # injecting a spurious "silence" frame mid-word.
+            return VADDecision(is_speech=self._speaking, confidence=0.0)
 
         chunk_int16 = np.frombuffer(bytes(self._buffer[:chunk_bytes]), dtype=np.int16)
         del self._buffer[:chunk_bytes]
@@ -135,7 +145,10 @@ class SileroVAD:
         self._state = new_state
         self._context = chunk[:, -_CONTEXT_SAMPLES:]
         prob = float(prob_out.item())
-        return VADDecision(is_speech=prob >= self.threshold, confidence=prob)
+        # Hysteresis: easier to stay speaking than to start.
+        active = self.keep_threshold if self._speaking else self.threshold
+        self._speaking = prob >= active
+        return VADDecision(is_speech=self._speaking, confidence=prob)
 
     async def reset(self) -> None:
         if self._np is None:
@@ -143,3 +156,4 @@ class SileroVAD:
         self._state = self._np.zeros((2, 1, 128), dtype=self._np.float32)
         self._context = self._np.zeros((1, _CONTEXT_SAMPLES), dtype=self._np.float32)
         self._buffer.clear()
+        self._speaking = False

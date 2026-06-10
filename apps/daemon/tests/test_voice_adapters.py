@@ -101,6 +101,59 @@ async def test_silero_vad_buffers_then_runs_inference() -> None:
         assert d2.confidence == pytest.approx(0.92)
 
 
+async def test_silero_vad_hysteresis_keeps_speech_alive() -> None:
+    """Once speaking, probs above keep (0.24) but below start (0.4) sustain
+    speech; below keep ends it. New speech needs the full start threshold."""
+    pytest.importorskip("onnxruntime")
+    from pathlib import Path  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
+
+    session = MagicMock()
+    prob_sequence = iter([0.9, 0.3, 0.3, 0.1, 0.3])
+    session.run.side_effect = lambda *_a, **_k: [
+        np.array([[next(prob_sequence)]], dtype=np.float32),
+        np.zeros((2, 1, 128), dtype=np.float32),
+    ]
+
+    with (
+        patch(
+            "astra.voice.adapters.vad_silero._fetch_model",
+            return_value=Path("/tmp/silero_vad.onnx"),
+        ),
+        patch("onnxruntime.InferenceSession", return_value=session),
+    ):
+        from astra.voice.adapters.vad_silero import SileroVAD  # noqa: PLC0415
+
+        vad = SileroVAD(threshold=0.4)  # keep = 0.24
+
+        # Feed 512-sample frames so every feed() runs inference.
+        frame = Frame(samples=b"\x00\x00" * 512)
+        results = [await vad.feed(frame) for _ in range(5)]
+
+    assert [r.is_speech for r in results] == [
+        True,  # 0.9 ≥ start
+        True,  # 0.3 ≥ keep while speaking
+        True,  # 0.3 ≥ keep
+        False,  # 0.1 < keep — speech ends
+        False,  # 0.3 < start — not enough to re-enter
+    ]
+
+
+async def test_mic_gain_scales_and_clips() -> None:
+    import numpy as np  # noqa: PLC0415
+
+    from astra.voice.devices import MicrophoneSource  # noqa: PLC0415
+
+    mic = MicrophoneSource(gain=3.0)
+    quiet = np.array([1000, -1000, 20_000], dtype=np.int16).tobytes()
+    boosted = np.frombuffer(mic._apply_gain(quiet), dtype=np.int16)
+    assert list(boosted) == [3000, -3000, 32767]  # last one clipped
+
+    passthrough = MicrophoneSource(gain=1.0)
+    assert passthrough._apply_gain(quiet) == quiet
+
+
 # ---------------------------------------------------------------------------
 # openWakeWord — patch the Model class.
 # ---------------------------------------------------------------------------

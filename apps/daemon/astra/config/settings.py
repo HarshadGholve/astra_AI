@@ -116,6 +116,10 @@ class Settings(BaseSettings):
     voice_wake_grace_ms: int = 4_000
     voice_max_utterance_ms: int = 30_000
 
+    voice_follow_up_ms: int = 6_000
+    """After Astra replies, keep listening this long for continued
+    conversation — no wake word needed. 0 = always require the wake word."""
+
     voice_mic_gain: float = 1.0
     """Software boost for quiet mics (2-4 typical). Run astra-mic-check
     to see whether you need it."""

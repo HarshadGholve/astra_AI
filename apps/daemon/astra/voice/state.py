@@ -46,7 +46,9 @@ _LEGAL: dict[VoiceState, frozenset[VoiceState]] = {
     VoiceState.LISTENING: frozenset({VoiceState.TRANSCRIBING, VoiceState.IDLE, VoiceState.ERROR}),
     VoiceState.TRANSCRIBING: frozenset({VoiceState.THINKING, VoiceState.IDLE, VoiceState.ERROR}),
     VoiceState.THINKING: frozenset({VoiceState.SPEAKING, VoiceState.IDLE, VoiceState.ERROR}),
-    VoiceState.SPEAKING: frozenset({VoiceState.IDLE, VoiceState.ERROR}),
+    # SPEAKING → WAKING is the follow-up window: after a reply, the loop
+    # listens for continued conversation without requiring the wake word.
+    VoiceState.SPEAKING: frozenset({VoiceState.WAKING, VoiceState.IDLE, VoiceState.ERROR}),
     VoiceState.ERROR: frozenset({VoiceState.IDLE}),
 }
 

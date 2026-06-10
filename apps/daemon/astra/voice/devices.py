@@ -116,6 +116,16 @@ class MicrophoneSource:
                 frame_ms=self.frame_ms,
             )
 
+    async def drain(self) -> None:
+        """Dump buffered frames — mostly the assistant's own speech echo
+        captured while the loop was busy thinking/speaking."""
+        dropped = 0
+        while not self._queue.empty():
+            self._queue.get_nowait()
+            dropped += 1
+        if dropped:
+            _log.info("mic.drained", frames=dropped)
+
     # ------------------------------------------------------------------ priv
 
     def _callback(self, indata: Any, _frames: int, _time: Any, status: Any) -> None:
@@ -207,6 +217,8 @@ class SpeakerSink:
         await asyncio.to_thread(self._stream.write, samples)
 
     async def flush(self) -> None:
-        # sounddevice drains automatically on stop; we just yield control so
-        # any pending writes can finish.
-        await asyncio.sleep(0)
+        # write() returns once samples are in the device ring buffer, not
+        # once they've left the speakers. Wait out the buffer tail so
+        # follow-up listening doesn't start while Astra is still audible.
+        latency = float(getattr(self._stream, "latency", 0.2) or 0.2)
+        await asyncio.sleep(min(latency + 0.05, 0.5))

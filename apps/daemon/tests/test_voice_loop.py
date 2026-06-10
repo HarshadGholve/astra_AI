@@ -59,6 +59,7 @@ async def _build_loop(broker: Broker, source: ScriptedSource) -> tuple[VoiceLoop
         config=VoiceLoopConfig(
             silence_timeout_ms=120,  # 4 silent frames close the utterance
             wake_grace_ms=10_000,  # generous, we control timing via script
+            follow_up_ms=0,  # single-turn tests; follow-up has its own file
         ),
     )
     return loop, wake

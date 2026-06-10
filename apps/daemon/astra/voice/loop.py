@@ -61,6 +61,10 @@ class VoiceLoopConfig:
     # before returning to IDLE. Field testing showed 2.5 s is too tight —
     # people need a beat to realise the assistant heard them.
     wake_grace_ms: int = 4_000
+    # After Astra finishes speaking, keep listening this long for a reply —
+    # continued conversation must not require the wake word every turn.
+    # 0 disables (always return to IDLE after speaking).
+    follow_up_ms: int = 6_000
     # Number of recent user turns the echo agent gets as history.
     history_limit: int = 8
     # Play a short chime when the wake word fires, so the user knows the
@@ -127,6 +131,9 @@ class VoiceLoop:
         self._prebuffer: deque[bytes] = deque(maxlen=self.config.prebuffer_frames)
         self._chime = _make_chime(self.sink.sample_rate) if self.config.wake_chime else b""
         self._waking_max_vad: float = 0.0
+        # WAKING serves two roles with different timeouts: post-wake grace
+        # and the post-reply follow-up window.
+        self._grace_ms: int = self.config.wake_grace_ms
 
     # ------------------------------------------------------------------ public
 
@@ -171,15 +178,7 @@ class VoiceLoop:
             det = await self.wake.feed(frame)
             if det is not None:
                 await self._publish_wake(det.word, det.confidence)
-                await self._transition(VoiceState.WAKING)
-                self._utterance.clear()
-                self._prebuffer.clear()
-                self._turn_audio_ms = 0
-                self._silence_run_ms = 0
-                self._waking_max_vad = 0.0
-                # Fresh VAD state per turn — last turn's LSTM tail shouldn't
-                # color this one's endpointing.
-                await self.vad.reset()
+                await self._begin_listen_window(self.config.wake_grace_ms)
                 if self._chime:
                     await self.sink.play(self._chime)
             return
@@ -199,19 +198,19 @@ class VoiceLoop:
                 self._prebuffer.clear()
                 await self._transition(VoiceState.LISTENING)
                 self._silence_run_ms = 0
-            elif self._turn_audio_ms >= self.config.wake_grace_ms:
+            elif self._turn_audio_ms >= self._grace_ms:
                 # The single most useful number for diagnosing "it doesn't
                 # hear me": how close VAD got to its start threshold.
                 _log.warning(
                     "voice.wake_timeout",
                     max_vad_prob=round(self._waking_max_vad, 3),
-                    grace_ms=self.config.wake_grace_ms,
+                    grace_ms=self._grace_ms,
                 )
                 await self.broker.publish(
                     {
                         "type": "voice.wake_timeout",
                         "max_vad_prob": round(self._waking_max_vad, 3),
-                        "grace_ms": self.config.wake_grace_ms,
+                        "grace_ms": self._grace_ms,
                     }
                 )
                 await self._transition(VoiceState.IDLE)
@@ -294,7 +293,28 @@ class VoiceLoop:
         self._history = self._history[-self.config.history_limit * 2 :]
 
         await self._speak(reply, style=SpeakingStyle())
-        await self._transition(VoiceState.IDLE)
+
+        if self.config.follow_up_ms > 0:
+            # Keep the conversation open: discard the audio captured while
+            # we were thinking/speaking (it contains Astra's own voice),
+            # then listen for a reply — no wake word needed.
+            await self.source.drain()
+            await self._begin_listen_window(self.config.follow_up_ms)
+        else:
+            await self._transition(VoiceState.IDLE)
+
+    async def _begin_listen_window(self, grace_ms: int) -> None:
+        """Enter WAKING: fresh turn state, VAD reset, speech-or-timeout."""
+        await self._transition(VoiceState.WAKING)
+        self._utterance.clear()
+        self._prebuffer.clear()
+        self._turn_audio_ms = 0
+        self._silence_run_ms = 0
+        self._waking_max_vad = 0.0
+        self._grace_ms = grace_ms
+        # Fresh VAD state per window — the last turn's LSTM tail shouldn't
+        # color this one's endpointing.
+        await self.vad.reset()
 
     async def _speak(self, text: str, *, style: SpeakingStyle) -> None:
         await self._transition(VoiceState.SPEAKING)

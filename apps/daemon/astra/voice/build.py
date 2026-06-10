@@ -67,6 +67,7 @@ def build_voice_loop(agent: Agent | None = None) -> VoiceLoop:
         silence_timeout_ms=settings.voice_silence_timeout_ms,
         wake_grace_ms=settings.voice_wake_grace_ms,
         max_utterance_ms=settings.voice_max_utterance_ms,
+        follow_up_ms=settings.voice_follow_up_ms,
     )
 
     loop = VoiceLoop(

@@ -70,6 +70,11 @@ class AudioSource(Protocol):
 
     async def stop(self) -> None: ...
 
+    async def drain(self) -> None:
+        """Discard any buffered/stale audio (e.g. the assistant's own
+        speech echo) so the next frame the loop sees is live."""
+        ...
+
 
 @runtime_checkable
 class AudioSink(Protocol):
@@ -118,6 +123,9 @@ class SilentSource:
     async def stop(self) -> None:
         self._running = False
 
+    async def drain(self) -> None:
+        pass  # nothing buffered
+
     async def frames(self) -> AsyncIterator[Frame]:
         sleep_s = self.frame_ms / 1000 if self._realtime else 0
         while self._running:
@@ -153,6 +161,9 @@ class ScriptedSource:
 
     async def stop(self) -> None:
         self._running = False
+
+    async def drain(self) -> None:
+        pass  # scripted frames are the test's business — never dropped
 
     async def frames(self) -> AsyncIterator[Frame]:
         for frame in self._frames:

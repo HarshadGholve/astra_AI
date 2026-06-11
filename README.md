@@ -122,7 +122,7 @@ Every choice is justified in [`docs/IMPLEMENTATION_PLAN.md §5`](docs/IMPLEMENTA
 | 2     | Agent + LLM router — persona, tiers, fallback    | done        |
 | 3     | Memory — recall, extraction, profile, inspector  | done        |
 | 4     | Web agent — research route with live citations   | done        |
-| 5     | Desktop UI — Tauri 2, the orb, the chat surface  | next        |
+| 5     | Desktop UI — the orb, live conversation surface  | done (web) — Tauri shell next |
 | 1c    | Voice polish — Sesame CSM + emotion2vec + hey_astra | planned  |
 | 6     | OS actions — filesystem, shell, browser, screen  | planned     |
 | 7     | Proactive behavior — scheduler + notifier agent  | planned     |

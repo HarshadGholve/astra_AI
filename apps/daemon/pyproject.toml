@@ -43,6 +43,7 @@ voice = [
     "scipy>=1.14",          # resampling for emotion/STT pre-processing
     "soundfile>=0.12",      # WAV I/O for the demo + tests
     "supertonic>=1.3",      # CPU TTS — see docs/IMPLEMENTATION_PLAN.md §2.2
+    "speexdsp-ns>=0.1.2",   # noise suppression for openWakeWord (real rooms)
 ]
 
 [project.scripts]
@@ -136,6 +137,7 @@ module = [
     "supertonic.*",
     "ddgs.*",
     "trafilatura.*",
+    "speexdsp_ns",
 ]
 ignore_missing_imports = true
 

@@ -34,5 +34,24 @@ async def trigger_wake(request: Request) -> dict[str, str]:
 async def voice_state(request: Request) -> dict[str, str | bool]:
     loop: VoiceLoop | None = getattr(request.app.state, "voice_loop", None)
     if loop is None:
-        return {"running": False, "state": "disabled"}
-    return {"running": True, "state": loop.state.value}
+        return {"running": False, "state": "disabled", "paused": False}
+    return {"running": True, "state": loop.state.value, "paused": loop.paused}
+
+
+@router.post("/pause")
+async def pause_voice(request: Request) -> dict[str, bool]:
+    """Mute her ears — wake word and follow-up listening stop."""
+    loop: VoiceLoop | None = getattr(request.app.state, "voice_loop", None)
+    if loop is None:
+        raise HTTPException(status_code=503, detail="voice loop is not running")
+    await loop.set_paused(True)
+    return {"paused": True}
+
+
+@router.post("/resume")
+async def resume_voice(request: Request) -> dict[str, bool]:
+    loop: VoiceLoop | None = getattr(request.app.state, "voice_loop", None)
+    if loop is None:
+        raise HTTPException(status_code=503, detail="voice loop is not running")
+    await loop.set_paused(False)
+    return {"paused": False}

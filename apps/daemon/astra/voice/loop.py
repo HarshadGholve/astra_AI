@@ -152,12 +152,35 @@ class VoiceLoop:
         # WAKING serves two roles with different timeouts: post-wake grace
         # and the post-reply follow-up window.
         self._grace_ms: int = self.config.wake_grace_ms
+        self._paused = False
 
     # ------------------------------------------------------------------ public
 
     @property
     def state(self) -> VoiceState:
         return self._state
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    async def set_paused(self, paused: bool) -> None:
+        """Mute / unmute her ears.
+
+        Pausing while she's waiting for or capturing speech abandons that
+        turn immediately; if she's already processing or answering, the
+        turn finishes — interrupting mid-reply is barge-in, a different
+        feature.
+        """
+        if paused == self._paused:
+            return
+        self._paused = paused
+        if paused and self._state in (VoiceState.WAKING, VoiceState.LISTENING):
+            self._utterance.clear()
+            self._prebuffer.clear()
+            await self._transition(VoiceState.IDLE)
+        await self.broker.publish({"type": "voice.paused", "paused": paused})
+        _log.info("voice.paused" if paused else "voice.resumed")
 
     async def start(self) -> None:
         if self._task is not None:
@@ -193,6 +216,8 @@ class VoiceLoop:
 
     async def _process_frame(self, frame: Frame) -> None:
         if self._state == VoiceState.IDLE:
+            if self._paused:
+                return  # ears off — consume the frame, hear nothing
             det = await self.wake.feed(frame)
             if det is not None:
                 await self._publish_wake(det.word, det.confidence)
@@ -312,7 +337,7 @@ class VoiceLoop:
 
         await self._speak(reply, style=_style_for(emotion))
 
-        if self.config.follow_up_ms > 0:
+        if self.config.follow_up_ms > 0 and not self._paused:
             # Keep the conversation open: discard the audio captured while
             # we were thinking/speaking (it contains Astra's own voice),
             # then listen for a reply — no wake word needed.

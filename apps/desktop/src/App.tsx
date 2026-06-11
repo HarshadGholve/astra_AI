@@ -15,6 +15,7 @@ import { MemoryDrawer } from "./components/MemoryDrawer";
 import { Orb } from "./components/Orb";
 import { StatusLine } from "./components/StatusLine";
 import { Titlebar } from "./components/Titlebar";
+import { getVoiceState } from "./lib/api";
 import { DaemonSocket } from "./lib/ws";
 import { DAEMON_WS } from "./lib/types";
 import type { VoiceState } from "./lib/types";
@@ -35,11 +36,12 @@ export default function App() {
   const voiceState = useAstra((s) => s.voiceState);
   const hasMessages = useAstra((s) => s.messages.length > 0);
 
-  // One socket for the app's lifetime.
+  // One socket for the app's lifetime + the daemon's current mute state.
   useEffect(() => {
-    const { handleEvent, setConnection } = useAstra.getState();
+    const { handleEvent, setConnection, setPaused } = useAstra.getState();
     const socket = new DaemonSocket(DAEMON_WS, handleEvent, setConnection);
     socket.connect();
+    void getVoiceState().then(({ paused }) => setPaused(paused));
     return () => socket.close();
   }, []);
 

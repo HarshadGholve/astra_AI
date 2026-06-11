@@ -17,9 +17,11 @@ export function StatusLine() {
   const voiceState = useAstra((s) => s.voiceState);
   const statusDetail = useAstra((s) => s.statusDetail);
   const busy = useAstra((s) => s.busy);
+  const paused = useAstra((s) => s.paused);
 
-  const text = statusDetail || STATE_WORDS[voiceState] || (busy ? "thinking…" : "");
-  const live = text !== "";
+  const working = statusDetail || STATE_WORDS[voiceState] || (busy ? "thinking…" : "");
+  const text = working || (paused ? "muted" : "");
+  const live = working !== "";
 
   return (
     <div

@@ -32,3 +32,18 @@ export async function getProfileName(): Promise<string | null> {
   const body = (await response.json()) as { name: string | null };
   return body.name;
 }
+
+export async function setVoicePaused(paused: boolean): Promise<boolean> {
+  const response = await fetch(`${DAEMON_HTTP}/voice/${paused ? "pause" : "resume"}`, {
+    method: "POST",
+  });
+  if (!response.ok) throw new Error(`voice ${paused ? "pause" : "resume"} failed`);
+  return ((await response.json()) as { paused: boolean }).paused;
+}
+
+export async function getVoiceState(): Promise<{ running: boolean; paused: boolean }> {
+  const response = await fetch(`${DAEMON_HTTP}/voice/state`);
+  if (!response.ok) return { running: false, paused: false };
+  const body = (await response.json()) as { running: boolean; paused: boolean };
+  return { running: body.running, paused: body.paused };
+}

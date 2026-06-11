@@ -7,7 +7,7 @@
  */
 
 import { create } from "zustand";
-import { postChat } from "./lib/api";
+import { postChat, setVoicePaused } from "./lib/api";
 import type { Connection, DaemonEvent, Message, Source, VoiceState } from "./lib/types";
 
 let nextId = 0;
@@ -31,8 +31,12 @@ interface AstraState {
   pulseAt: number;
   /** A typed turn is in flight. */
   busy: boolean;
+  /** Her ears are off — wake word and follow-up listening disabled. */
+  paused: boolean;
 
   setConnection: (connection: Connection) => void;
+  setPaused: (paused: boolean) => void;
+  togglePaused: () => Promise<void>;
   handleEvent: (event: DaemonEvent) => void;
   sendText: (text: string) => Promise<void>;
   reset: () => void;
@@ -80,8 +84,21 @@ export const useAstra = create<AstraState>((set, get) => ({
   messages: [],
   pulseAt: 0,
   busy: false,
+  paused: false,
 
   setConnection: (connection) => set({ connection }),
+
+  setPaused: (paused) => set({ paused }),
+
+  togglePaused: async () => {
+    const target = !get().paused;
+    set({ paused: target }); // optimistic — the daemon event reconciles
+    try {
+      await setVoicePaused(target);
+    } catch {
+      set({ paused: !target });
+    }
+  },
 
   handleEvent: (event) => {
     switch (event.type) {
@@ -132,6 +149,10 @@ export const useAstra = create<AstraState>((set, get) => ({
 
       case "voice.tts_chunk":
         set({ pulseAt: Date.now() });
+        break;
+
+      case "voice.paused":
+        set({ paused: Boolean(event.paused) });
         break;
 
       case "voice.error":
@@ -218,5 +239,6 @@ export const useAstra = create<AstraState>((set, get) => ({
       statusDetail: "",
       voiceState: "idle",
       busy: false,
+      paused: false,
     }),
 }));

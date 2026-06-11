@@ -57,8 +57,21 @@ npm run typecheck   # tsc strict
 npm run build       # typecheck + production bundle
 ```
 
-## Native shell
+## Mute / resume
 
-The Tauri 2 wrapper (system tray, global hotkey, autostart) lands next —
-it needs `libwebkit2gtk-4.1-dev` etc. installed; the web app is the
-complete UI either way and Tauri just frames this same `dist/`.
+The mic glyph in the composer toggles her ears: muted, the daemon stops
+feeding the wake detector (and skips follow-up listening), the orb dims
+to grey embers, and the status line reads "muted". State syncs both ways
+over the socket (`voice.paused`) and survives reload via `/voice/state`.
+
+## Native shell (Tauri 2)
+
+```bash
+npm run tauri dev      # native window wrapping the same app
+npm run tauri build    # .deb + AppImage bundles
+```
+
+System packages: `libwebkit2gtk-4.1-dev` (installed) and, for the
+eventual tray icon, `libayatana-appindicator3-dev`; AppImage/deb
+bundling also wants `librsvg2-dev`. The daemon stays a separate
+process — the shell is just her frame.

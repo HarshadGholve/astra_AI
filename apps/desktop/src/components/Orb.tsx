@@ -81,14 +81,19 @@ export function Orb({ className }: { className?: string }) {
       lastTime = now;
       const t = now / 1000;
 
-      const { voiceState, pulseAt } = useAstra.getState();
+      const { voiceState, pulseAt, paused } = useAstra.getState();
       const mood = MOODS[voiceState] ?? MOODS.idle;
+
+      // Muted: she dims to embers — present, but not listening.
+      const targetColor: RGB = paused ? [120, 118, 124] : mood.color;
+      const targetIntensity = paused ? 0.22 : mood.intensity;
+      const targetSwirl = paused ? 0.1 : mood.swirl;
 
       // Becoming, not switching: exponential approach to the target mood.
       const k = 1 - Math.exp(-dt * 3.2);
-      color = color.map((c, i) => c + (mood.color[i] - c) * k) as RGB;
-      intensity += (mood.intensity - intensity) * k;
-      swirl += (mood.swirl - swirl) * k;
+      color = color.map((c, i) => c + (targetColor[i] - c) * k) as RGB;
+      intensity += (targetIntensity - intensity) * k;
+      swirl += (targetSwirl - swirl) * k;
 
       // Speech pulse: each TTS chunk kicks the envelope; it decays fast.
       const sincePulse = Date.now() - pulseAt;

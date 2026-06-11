@@ -34,6 +34,42 @@ describe("voice events", () => {
     handle({ type: "voice.tts_chunk", sequence: 1, duration_ms: 30, final: false });
     expect(useAstra.getState().pulseAt).toBeGreaterThan(0);
   });
+
+  it("voice.paused events set mute state", () => {
+    handle({ type: "voice.paused", paused: true });
+    expect(useAstra.getState().paused).toBe(true);
+    handle({ type: "voice.paused", paused: false });
+    expect(useAstra.getState().paused).toBe(false);
+  });
+});
+
+describe("togglePaused", () => {
+  it("is optimistic and confirms via the API", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        return { ok: true, json: async () => ({ paused: true }) };
+      }),
+    );
+    await useAstra.getState().togglePaused();
+    expect(useAstra.getState().paused).toBe(true);
+    expect(calls[0]).toContain("/voice/pause");
+    vi.unstubAllGlobals();
+  });
+
+  it("rolls back when the daemon is unreachable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("refused");
+      }),
+    );
+    await useAstra.getState().togglePaused();
+    expect(useAstra.getState().paused).toBe(false);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("token streaming", () => {
